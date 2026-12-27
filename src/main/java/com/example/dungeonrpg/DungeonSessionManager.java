@@ -83,12 +83,12 @@ public final class DungeonSessionManager {
         public int deaths = 0;
         public MidBossBuff midBuff = null;
 
-        public ParticipantState(Player p, RpgClass cls, int enh) {
+        public ParticipantState(Player p, RpgClass cls, int enh, Location safeReturn) {
             this.playerId = p.getUniqueId();
             this.playerName = p.getName();
             this.rpgClass = cls;
             this.enhanceLevel = enh;
-            this.returnLocation = p.getLocation().clone();
+            this.returnLocation = safeReturn.clone();
             for (int i = 0; i < 9; i++) {
                 ItemStack s = p.getInventory().getItem(i);
                 this.savedHotbar[i] = (s != null) ? s.clone() : null;
@@ -342,13 +342,18 @@ public final class DungeonSessionManager {
         dw.setTime(tier.worldTime);
 
         int idx = nextInstanceIndex++;
+        // 이전 세션/재시작으로 남은 잔여 보스·몹·디스플레이 완전 청소! (보스 2마리 중복 원천 차단!)
+        purgeInstanceRegion(dw, idx);
         DungeonWorldBuilder.ArenaLayout layout = plugin.getWorldBuilder().buildInstance(dw, tier, idx);
         DungeonInstance inst = new DungeonInstance(idx, tier, diff, layout);
 
+        Location fallbackOverworld = getSafeOverworldSpawn();
         for (Player m : members) {
             RpgClass cls = chosenClasses.get(m.getUniqueId());
             int enh = chosenEnh.get(m.getUniqueId());
-            ParticipantState ps = new ParticipantState(m, cls, enh);
+            Location retLoc = m.getWorld().getName().equalsIgnoreCase(plugin.getDungeonWorldName())
+                    ? fallbackOverworld : m.getLocation();
+            ParticipantState ps = new ParticipantState(m, cls, enh, retLoc);
             inst.participants.put(m.getUniqueId(), ps);
             playerInstances.put(m.getUniqueId(), inst);
 
@@ -622,8 +627,41 @@ public final class DungeonSessionManager {
             plugin.unlockDungeon(p.getUniqueId(), inst.tier);
         }
 
-        // 10초 후 마을 복귀
-        Bukkit.getScheduler().runTaskLater(plugin, () -> finishAndCleanupInstance(inst), 200L);
+        // 5초 후 마을(오버월드) 자동 복귀 + 즉시 퇴장 안내!
+        for (Player p : party) {
+            p.sendMessage(Component.text("✦ 5초 뒤 자동으로 마을로 복귀합니다! (즉시 복귀: /던전 퇴장)", NamedTextColor.GREEN));
+        }
+        Bukkit.getScheduler().runTaskLater(plugin, () -> finishAndCleanupInstance(inst), 100L);
+    }
+
+    public Location getSafeOverworldSpawn() {
+        for (World w : Bukkit.getWorlds()) {
+            if (w.getEnvironment() == World.Environment.NORMAL
+                    && !w.getName().equalsIgnoreCase(plugin.getDungeonWorldName())) {
+                return w.getSpawnLocation();
+            }
+        }
+        return Bukkit.getWorlds().get(0).getSpawnLocation();
+    }
+
+    public void purgeInstanceRegion(World dw, int instanceIndex) {
+        if (dw == null) return;
+        int minX = instanceIndex * 512 - 120;
+        int maxX = instanceIndex * 512 + 120;
+        for (Entity e : new ArrayList<>(dw.getEntities())) {
+            if (e instanceof Player) continue;
+            double ex = e.getLocation().getX();
+            if (ex >= minX && ex <= maxX) {
+                e.remove();
+            }
+        }
+    }
+
+    public void purgeOrphanedEntities(World dw) {
+        if (dw == null) return;
+        for (Entity e : new ArrayList<>(dw.getEntities())) {
+            if (!(e instanceof Player)) e.remove();
+        }
     }
 
     private void grantClearRewards(Player player, DungeonTier tier, Difficulty diff) {
@@ -732,9 +770,12 @@ public final class DungeonSessionManager {
             for (int i = 0; i < 9; i++) {
                 player.getInventory().setItem(i, ps.savedHotbar[i]);
             }
-            if (ps.returnLocation != null && ps.returnLocation.getWorld() != null) {
-                player.teleport(ps.returnLocation);
-            }
+            Location dest = (ps.returnLocation != null && ps.returnLocation.getWorld() != null
+                    && !ps.returnLocation.getWorld().getName().equalsIgnoreCase(plugin.getDungeonWorldName()))
+                    ? ps.returnLocation : getSafeOverworldSpawn();
+            player.teleport(dest);
+        } else if (player.getWorld().getName().equalsIgnoreCase(plugin.getDungeonWorldName())) {
+            player.teleport(getSafeOverworldSpawn());
         }
         if (inst.participants.isEmpty()) {
             finishAndCleanupInstance(inst);

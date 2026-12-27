@@ -141,6 +141,12 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
         // 3분마다 자동 저장
         saveTask = Bukkit.getScheduler().runTaskTimer(this, this::saveIfDirty, 3600L, 3600L);
 
+        // 서버 재시작 후 dungeon_world에 남아 있는 고아 보스/디스플레이 완전 정리!
+        World existingDw = Bukkit.getWorld(dungeonWorldName);
+        if (existingDw != null) {
+            sessionManager.purgeOrphanedEntities(existingDw);
+        }
+
         getLogger().info("DungeonRPG v1.0.0 활성화 완료! (8대 보스 던전 · 7직업 자동 스킬 · 최대 4인 파티)");
     }
 
@@ -647,6 +653,9 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
                 if (sessionManager.isInDungeon(p)) {
                     sessionManager.exitPlayerFromDungeon(p, true);
                     p.sendMessage(Component.text("[던전] 던전에서 퇴장하여 마을로 복귀했습니다.", NamedTextColor.YELLOW));
+                } else if (p.getWorld().getName().equalsIgnoreCase(dungeonWorldName)) {
+                    p.teleport(sessionManager.getSafeOverworldSpawn());
+                    p.sendMessage(Component.text("[던전] 던전 월드에서 마을 스폰으로 안전하게 복귀했습니다!", NamedTextColor.GREEN));
                 } else {
                     p.sendMessage(Component.text("[던전] 현재 던전 안에 있지 않습니다.", NamedTextColor.GRAY));
                 }
