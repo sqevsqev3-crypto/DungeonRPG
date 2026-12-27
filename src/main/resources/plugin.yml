@@ -1,0 +1,31 @@
+name: DungeonRPG
+version: 1.0.0
+main: com.example.dungeonrpg.DungeonRPGPlugin
+api-version: '26.3'
+softdepend: [Vault, Essentials, CustomForge, ServerLife]
+description: Paper 26.3 4-Player Party Raid Dungeon RPG with 7 Tool Classes and 8 Monumental Bosses
+
+commands:
+  dungeon:
+    description: 던전 통합 메뉴 열기
+    aliases: [던전, 레이드]
+    usage: /던전
+  party:
+    description: 던전 파티 관리 (최대 4인)
+    aliases: [파티]
+    usage: /파티 <생성|초대|수락|추방|탈퇴|정보>
+  dungeonnpc:
+    description: 던전 안내관 마네킹 NPC 소환/제거
+    aliases: [던전npc, 던전NPC]
+    permission: dungeonrpg.admin
+    usage: /던전npc <소환|제거>
+  dungeonadmin:
+    description: 던전 관리자/테스트 도구
+    aliases: [던전관리]
+    permission: dungeonrpg.admin
+    usage: /던전관리 <솔로모드|스킵|배율|전체해금|쿨초기화|엘릭서지급|리로드>
+
+permissions:
+  dungeonrpg.admin:
+    description: DungeonRPG 관리자 권한
+    default: op

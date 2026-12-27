@@ -1,0 +1,29 @@
+# DungeonRPG v1.0.0 설정 (Paper 26.3 · 최대 4인 파티 보스 레이드)
+dungeon-world: "dungeon_world"
+allow-user-command: true
+
+party:
+  min-players: 2
+  max-players: 4
+  solo-mode-default: false
+
+cooldown:
+  clear-cooldown-seconds: 3600
+
+elixir:
+  craft-cost-gold: 800
+  cooldown-seconds: 18
+  heal-ratio: 0.55
+
+compass:
+  price-gold: 1500
+  discover-radius: 18.0
+  min-distance-from-spawn: 350
+  max-distance-from-spawn: 1400
+
+npc:
+  display-name: "던전 안내관"
+  subtitle: "우클릭으로 8대 보스 던전 · 파티 · 스탯"
+  skin-name: ""
+  skin-texture: ""
+  skin-signature: ""
