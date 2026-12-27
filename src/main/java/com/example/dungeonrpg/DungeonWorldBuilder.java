@@ -1,6 +1,9 @@
 package com.example.dungeonrpg;
 
 import com.example.dungeonrpg.DungeonEnums.DungeonTier;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.GameRule;
 import org.bukkit.Location;
@@ -9,19 +12,23 @@ import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.bukkit.WorldType;
 import org.bukkit.block.Block;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.ItemDisplay;
+import org.bukkit.entity.TextDisplay;
 import org.bukkit.generator.ChunkGenerator;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.util.Transformation;
+import org.joml.AxisAngle4f;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
 
 /**
- * 전용 보이드 월드(dungeon_world) 생성 및 8대 던전 프로시저럴 웅장 건축 엔진.
- * - T1~T4: 정통 3구역 던전 (180~195블록, 높이 22~28칸)
- * - T5: 영혼의 지하 대성당 (높이 38칸 고딕 아치 + 영혼 랜턴 샹들리에)
- * - T6: 신성의 황금 지옥문 (높이 46칸 분열 거대 석문 + 6개 수직 황금 빛기둥 + 용암 폭포)
- * - T7: 몽환의 심연 성채 (높이 48칸 허공 부유 흑요석 기둥 + 역전 자수정 아치 + 차원 수정)
- * - T8: 성좌의 천공 대성전 (높이 54칸 백수정 대제단 + 공중 회전형 3중 기울어진 성좌 고리)
+ * 전용 보이드 월드(dungeon_world) 생성 및 8대 던전 입체 프로시저럴 건축 엔진 (v1.1 리마스터).
+ * - 단순 체커보드 바닥 완전 폐기 → 동심원 마법진 바닥 + 2단 원형 극장 벽면 + 샹들리에 + 부유 3D 봉인석 크리스탈!
+ * - 버프 제단: 촌스러운 금블록 정사각형 폐기 → 테마 수정 성소 제단 + 공중 회전 3D 성물 + 홀로그램 안내!
+ * - 고티어 T5~T8: 초대형 38~54칸 고딕 대성당 · 분열 신성의 문 · 부유 흑요석 성채 · 3중 회전 성좌 고리!
  */
 public final class DungeonWorldBuilder {
 
@@ -82,31 +89,36 @@ public final class DungeonWorldBuilder {
         int baseZ = 0;
 
         Palette pal = paletteFor(tier);
-        boolean openSky = tier.tier >= 6; // T6~T8은 하늘/별빛이 열린 초대형 야외 신전·성채!
+        boolean openSky = tier.tier >= 6;
 
         // -----------------------------------------------------------------
-        // 1구역: 모험 회랑 (Z = 0 .. 72, 폭 15칸) + 봉인석 3개
+        // 1구역: 입체 모험 회랑 (Z = 0 .. 72, 폭 17칸 + 측면 크리스탈/화로 알코브 + 매달린 샹들리에)
         // -----------------------------------------------------------------
         int corrLen = 72;
-        int corrHalfW = 7;
-        int corrH = openSky ? 16 : 12;
+        int corrHalfW = 8;
+        int corrH = openSky ? 18 : 13;
 
-        // 입구 거대 포탈 아치
-        buildArch(w, baseX, baseY, baseZ - 1, corrHalfW + 2, corrH + 4, pal.pillar, pal.accent, pal.light);
+        buildGrandArch(w, baseX, baseY, baseZ - 1, corrHalfW + 2, corrH + 4, pal);
 
         for (int z = -4; z <= corrLen; z++) {
             for (int x = -corrHalfW; x <= corrHalfW; x++) {
-                boolean border = Math.abs(x) == corrHalfW;
-                boolean centerStrip = Math.abs(x) <= 1;
-                Material floorMat = border ? pal.pillar : (centerStrip ? pal.carpet : ((x + z) % 2 == 0 ? pal.floorA : pal.floorB));
+                int ax = Math.abs(x);
+                boolean border = ax == corrHalfW;
+                boolean innerTrim = ax == corrHalfW - 1;
+                Material floorMat;
+                if (border) floorMat = pal.pillar;
+                else if (ax <= 1) floorMat = pal.carpet;
+                else if (ax == 2) floorMat = pal.accent;
+                else if (innerTrim && z % 4 == 0) floorMat = pal.light;
+                else floorMat = (z % 6 == 0) ? pal.accent : pal.floorA;
+
                 set(w, baseX + x, baseY - 1, baseZ + z, floorMat);
                 set(w, baseX + x, baseY - 2, baseZ + z, pal.subFloor);
 
-                // 공간 비우기
                 for (int y = 0; y <= corrH; y++) {
                     if (border) {
                         if (!openSky) {
-                            set(w, baseX + x, baseY + y, baseZ + z, (y == 0 || y == corrH) ? pal.pillar : pal.wall);
+                            set(w, baseX + x, baseY + y, baseZ + z, (y <= 1 || y == corrH) ? pal.pillar : pal.wall);
                         } else if (y <= 2) {
                             set(w, baseX + x, baseY + y, baseZ + z, y == 2 ? pal.accent : pal.pillar);
                         } else {
@@ -119,40 +131,63 @@ public final class DungeonWorldBuilder {
                     }
                 }
             }
-            // 12블록마다 웅장한 기둥 아치 + 조명
-            if (z > 4 && z < corrLen - 4 && z % 12 == 0) {
-                buildArch(w, baseX, baseY, baseZ + z, corrHalfW, openSky ? 14 : corrH, pal.pillar, pal.accent, pal.light);
+            // 10블록마다 거대 아치 + 측면 석주 + 샹들리에!
+            if (z > 4 && z < corrLen - 4 && z % 10 == 0) {
+                buildGrandArch(w, baseX, baseY, baseZ + z, corrHalfW, openSky ? 15 : corrH, pal);
+                // 측면 화로/수정 장식 알코브
+                for (int side : new int[]{-1, 1}) {
+                    int sx = baseX + side * (corrHalfW - 1);
+                    set(w, sx, baseY, baseZ + z, pal.pillar);
+                    set(w, sx, baseY + 1, baseZ + z, pal.light);
+                }
+                // 천장 매달린 샹들리에
+                int topY = openSky ? baseY + 14 : baseY + corrH - 1;
+                set(w, baseX, topY, baseZ + z, Material.IRON_BARS);
+                set(w, baseX, topY - 1, baseZ + z, Material.IRON_BARS);
+                set(w, baseX, topY - 2, baseZ + z, pal.light);
             }
         }
 
-        // 봉인석 3개 위치 (Z = 20, 42, 62)
+        // 봉인석 3개 (입체 수정 제단, Z = 20, 42, 62)
         List<Location> seals = new ArrayList<>();
         int[] sealZs = {20, 42, 62};
         for (int sz : sealZs) {
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dz = -1; dz <= 1; dz++) {
-                    set(w, baseX + dx, baseY, baseZ + sz + dz, pal.accent);
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (Math.abs(dx) + Math.abs(dz) <= 2) {
+                        set(w, baseX + dx, baseY - 1, baseZ + sz + dz, pal.accent);
+                    }
                 }
             }
+            set(w, baseX, baseY, baseZ + sz, pal.pillar);
             set(w, baseX, baseY + 1, baseZ + sz, pal.light);
-            seals.add(new Location(w, baseX + 0.5, baseY + 1.5, baseZ + sz + 0.5));
+            seals.add(new Location(w, baseX + 0.5, baseY + 2.2, baseZ + sz + 0.5));
         }
 
         // -----------------------------------------------------------------
-        // 2구역: 중간보스 돔 (중심 Z = 98, 반지름 20칸)
+        // 2구역: 입체 원형 극장 중간보스 돔 (중심 Z = 98, 반지름 21칸)
         // -----------------------------------------------------------------
         int midCenterZ = 98;
-        int midR = 20;
-        int midH = openSky ? 24 : 18;
-        buildCircularRoom(w, baseX, baseY, baseZ + midCenterZ, midR, midH, pal, openSky);
-        // 2구역 연결 브릿지
+        int midR = 21;
+        int midH = openSky ? 26 : 20;
+        buildRitualCircularArena(w, baseX, baseY, baseZ + midCenterZ, midR, midH, pal, openSky);
         buildBridge(w, baseX, baseY, baseZ + corrLen, baseZ + midCenterZ - midR + 2, 5, pal);
+
+        // 2구역 4방위 웅장한 코너 오벨리스크 + 화로!
+        for (int i = 0; i < 4; i++) {
+            double ang = i * Math.PI / 2.0 + Math.PI / 4.0;
+            int px = baseX + (int) Math.round(Math.cos(ang) * (midR - 4));
+            int pz = baseZ + midCenterZ + (int) Math.round(Math.sin(ang) * (midR - 4));
+            for (int y = 0; y <= 10; y++) {
+                set(w, px, baseY + y, pz, y == 10 ? pal.light : (y % 3 == 0 ? pal.accent : pal.pillar));
+            }
+        }
 
         // 2구역→3구역 차단 관문 (Z = midCenterZ + midR + 2)
         int gateZ = midCenterZ + midR + 2;
         Location midGateLoc = new Location(w, baseX + 0.5, baseY + 1.0, baseZ + gateZ + 0.5);
-        buildGateWall(w, baseX, baseY, baseZ + gateZ, 5, 9, pal.gateClosed);
-        buildArch(w, baseX, baseY, baseZ + gateZ, 7, 13, pal.pillar, pal.accent, pal.light);
+        buildGateWall(w, baseX, baseY, baseZ + gateZ, 5, 10, pal.gateClosed);
+        buildGrandArch(w, baseX, baseY, baseZ + gateZ, 7, 14, pal);
 
         Location buffAltarLoc = new Location(w, baseX + 0.5, baseY + 1.0, baseZ + midCenterZ + midR - 6 + 0.5);
 
@@ -178,8 +213,9 @@ public final class DungeonWorldBuilder {
 
         Location spawn = new Location(w, baseX + 0.5, baseY + 1.0, baseZ + 2.5, 0f, 0f);
         Location midBoss = new Location(w, baseX + 0.5, baseY + 1.0, baseZ + midCenterZ + 0.5, 180f, 0f);
-        Location finalEntry = new Location(w, baseX + 0.5, baseY + 1.0, baseZ + finalCenterZ - finalR + 6.5, 0f, 0f);
-        Location finalBoss = new Location(w, baseX + 0.5, baseY + 1.0, baseZ + finalCenterZ + 10.5, 180f, 0f);
+        Location finalEntry = new Location(w, baseX + 0.5, baseY + 1.0, baseZ + finalCenterZ - finalR + 8.5, 0f, 0f);
+        // 최종 보스는 입장 지점 앞 16블록 정면에 위압적으로 강림! (항상 시야/시뮬레이션 거리 안!)
+        Location finalBoss = new Location(w, baseX + 0.5, baseY + 1.0, baseZ + finalCenterZ + 4.5, 180f, 0f);
 
         return new ArenaLayout(spawn, seals, midBoss, midGateLoc, buffAltarLoc, finalBoss, finalEntry, finalR);
     }
@@ -191,24 +227,55 @@ public final class DungeonWorldBuilder {
         int cy = gateLoc.getBlockY() - 1;
         int cz = gateLoc.getBlockZ();
         for (int dx = -5; dx <= 5; dx++) {
-            for (int dy = 0; dy <= 9; dy++) {
+            for (int dy = 0; dy <= 10; dy++) {
                 set(w, cx + dx, cy + dy, cz, Material.AIR);
             }
         }
     }
 
-    public void buildBuffAltar(Location altarLoc, DungeonTier tier) {
+    /**
+     * 촌스러운 금블록 정사각형 폐기! 테마 크리스탈 성소 제단 + 공중 회전 성물 + 홀로그램 안내!
+     */
+    public List<Display> buildBuffAltar(Location altarLoc, DungeonTier tier) {
+        List<Display> displays = new ArrayList<>();
         World w = altarLoc.getWorld();
-        if (w == null) return;
+        if (w == null) return displays;
+        Palette pal = paletteFor(tier);
         int cx = altarLoc.getBlockX();
         int cy = altarLoc.getBlockY() - 1;
         int cz = altarLoc.getBlockZ();
+
+        // 8각 단차 크리스탈 제단
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
-                set(w, cx + dx, cy, cz + dz, Math.abs(dx) == 2 || Math.abs(dz) == 2 ? Material.GOLD_BLOCK : Material.QUARTZ_BLOCK);
+                int dist = Math.abs(dx) + Math.abs(dz);
+                if (dist <= 3) {
+                    set(w, cx + dx, cy, cz + dz, dist == 0 ? pal.light : (dist <= 1 ? pal.accent : pal.pillar));
+                }
             }
         }
-        set(w, cx, cy + 1, cz, Material.BEACON);
+        set(w, cx, cy + 1, cz, pal.accent);
+        // 공중 회전 성물 ItemDisplay
+        ItemDisplay relic = w.spawn(altarLoc.clone().add(0, 1.8, 0), ItemDisplay.class, d -> {
+            d.setItemStack(new ItemStack(tier.icon));
+            d.setBrightness(new Display.Brightness(15, 15));
+            d.setBillboard(Display.Billboard.CENTER);
+            d.setTransformation(new Transformation(
+                    new Vector3f(0, 0, 0), new AxisAngle4f(0, 0, 1, 0),
+                    new Vector3f(1.5f, 1.5f, 1.5f), new AxisAngle4f(0, 0, 1, 0)
+            ));
+        });
+        displays.add(relic);
+
+        TextDisplay holo = w.spawn(altarLoc.clone().add(0, 3.0, 0), TextDisplay.class, td -> {
+            td.text(Component.text("✦ 축복 성소 제단 ✦\n", NamedTextColor.GOLD, TextDecoration.BOLD)
+                    .append(Component.text("우클릭하여 3택1 축복 선택 & 최종 보스전 즉시 진입!", NamedTextColor.AQUA)));
+            td.setBillboard(Display.Billboard.CENTER);
+            td.setSeeThrough(true);
+            td.setBrightness(new Display.Brightness(15, 15));
+        });
+        displays.add(holo);
+        return displays;
     }
 
     // -------------------------------------------------------------------------
@@ -216,19 +283,17 @@ public final class DungeonWorldBuilder {
     // -------------------------------------------------------------------------
     private void buildStandardFinalSanctuary(World w, int cx, int cy, int cz, int r, DungeonTier tier, Palette pal) {
         int h = tier.ceilingHeight;
-        buildCircularRoom(w, cx, cy, cz, r, h, pal, false);
-        // 8방위 거대 기둥 + 테마 중심 장식
+        buildRitualCircularArena(w, cx, cy, cz, r, h, pal, false);
         for (int i = 0; i < 8; i++) {
             double ang = i * Math.PI / 4.0;
             int px = cx + (int) Math.round(Math.cos(ang) * (r - 5));
             int pz = cz + (int) Math.round(Math.sin(ang) * (r - 5));
             for (int y = 0; y < h; y++) {
                 set(w, px, cy + y, pz, pal.pillar);
-                if (y == 3 || y == h - 4) set(w, px, cy + y, pz, pal.light);
+                if (y == 4 || y == h - 4) set(w, px, cy + y, pz, pal.light);
             }
         }
         if (tier == DungeonTier.ANCIENT_GROVE) {
-            // 북쪽 거대 세계수 줄기 & 빛나는 잎 캐노피
             for (int y = 0; y < h; y++) {
                 for (int dx = -2; dx <= 2; dx++) {
                     for (int dz = -2; dz <= 2; dz++) {
@@ -242,24 +307,21 @@ public final class DungeonWorldBuilder {
                 }
             }
         } else if (tier == DungeonTier.SUNLIT_TOMB) {
-            // 사막 4대 황금 오벨리스크
             int[][] obs = {{-14, 10}, {14, 10}, {-14, -10}, {14, -10}};
             for (int[] o : obs) {
-                for (int y = 0; y < 14; y++) set(w, cx + o[0], cy + y, cz + o[1], y == 13 ? Material.GOLD_BLOCK : Material.CHISELED_SANDSTONE);
+                for (int y = 0; y < 16; y++) set(w, cx + o[0], cy + y, cz + o[1], y == 15 ? Material.GOLD_BLOCK : Material.CHISELED_SANDSTONE);
             }
         } else if (tier == DungeonTier.ABYSSAL_SANCTUM) {
-            // 심해 바다 랜턴 천장 성좌 고리
             for (int a = 0; a < 360; a += 15) {
                 double rad = Math.toRadians(a);
                 set(w, cx + (int) Math.round(Math.cos(rad) * 16), cy + h - 2, cz + (int) Math.round(Math.sin(rad) * 16), Material.SEA_LANTERN);
             }
         } else if (tier == DungeonTier.FROSTPEAK_CITADEL) {
-            // 빙하 수정 첨탑 6개
             for (int i = 0; i < 6; i++) {
                 double ang = i * Math.PI / 3.0;
                 int sx = cx + (int) Math.round(Math.cos(ang) * (r - 7));
                 int sz = cz + (int) Math.round(Math.sin(ang) * (r - 7));
-                for (int y = 0; y < 15; y++) set(w, sx, cy + y, sz, y > 10 ? Material.BLUE_ICE : Material.PACKED_ICE);
+                for (int y = 0; y < 16; y++) set(w, sx, cy + y, sz, y > 11 ? Material.BLUE_ICE : Material.PACKED_ICE);
             }
         }
     }
@@ -269,8 +331,7 @@ public final class DungeonWorldBuilder {
     // -------------------------------------------------------------------------
     private void buildTier5SoulCathedral(World w, int cx, int cy, int cz, int r, Palette pal) {
         int h = 38;
-        buildCircularRoom(w, cx, cy, cz, r, h, pal, false);
-        // 12방위 고딕 리브 기둥 & 천장 교차 아치
+        buildRitualCircularArena(w, cx, cy, cz, r, h, pal, false);
         for (int i = 0; i < 12; i++) {
             double ang = i * Math.PI / 6.0;
             for (int y = 0; y < h; y++) {
@@ -285,7 +346,6 @@ public final class DungeonWorldBuilder {
                 }
             }
         }
-        // 중앙 공중 초대형 영혼 샹들리에 + 북쪽 거대 해골 제단 화로
         for (int a = 0; a < 360; a += 12) {
             double rad = Math.toRadians(a);
             int lx = cx + (int) Math.round(Math.cos(rad) * 10);
@@ -296,7 +356,7 @@ public final class DungeonWorldBuilder {
         for (int dx = -6; dx <= 6; dx += 4) {
             set(w, cx + dx, cy, cz + r - 6, Material.SOUL_SOIL);
             set(w, cx + dx, cy + 1, cz + r - 6, Material.SOUL_FIRE);
-            for (int y = 0; y <= 14; y++) {
+            for (int y = 0; y <= 16; y++) {
                 set(w, cx + dx, cy + y, cz + r - 3, y % 3 == 0 ? Material.BONE_BLOCK : Material.DEEPSLATE_BRICKS);
             }
         }
@@ -306,24 +366,21 @@ public final class DungeonWorldBuilder {
     // T6: 신성의 황금 지옥문 (사진 3 약속된 라단 모티브 — 높이 46칸 분열 석문 + 황금 빛기둥!)
     // -------------------------------------------------------------------------
     private void buildTier6DivinityGate(World w, int cx, int cy, int cz, int r, Palette pal) {
-        // 야외 원형 황금-흑요석 대전장 + 외곽 용암 해자
-        buildCircularRoom(w, cx, cy, cz, r, 46, pal, true);
-        // 외곽 용암 장식 링 (반지름 r-1)
+        buildRitualCircularArena(w, cx, cy, cz, r, 46, pal, true);
         for (int a = 0; a < 360; a += 3) {
             double rad = Math.toRadians(a);
             int lx = cx + (int) Math.round(Math.cos(rad) * (r - 1));
             int lz = cz + (int) Math.round(Math.sin(rad) * (r - 1));
             set(w, lx, cy - 1, lz, Material.MAGMA_BLOCK);
             if (a % 30 == 0) {
-                for (int y = 0; y <= 16; y++) {
-                    set(w, lx, cy + y, lz, y == 16 ? Material.GLOWSTONE : Material.GILDED_BLACKSTONE);
+                for (int y = 0; y <= 18; y++) {
+                    set(w, lx, cy + y, lz, y == 18 ? Material.GLOWSTONE : Material.GILDED_BLACKSTONE);
                 }
             }
         }
-        // 북쪽 초거대 분열 석문 (Gate of Divinity! 좌·우 44칸 높이 쌍탑, 가운데 신성의 빛 틈!)
         int gateZ = cz + r - 3;
         for (int y = 0; y <= 44; y++) {
-            int gap = Math.max(4, 10 - y / 8); // 위로 갈수록 웅장하게 좁혀지며 갈라진 거대 석문
+            int gap = Math.max(4, 10 - y / 8);
             int towerW = Math.max(4, 11 - y / 7);
             for (int side : new int[]{-1, 1}) {
                 for (int dx = 0; dx < towerW; dx++) {
@@ -335,14 +392,12 @@ public final class DungeonWorldBuilder {
                     }
                 }
             }
-            // 중앙 틈에서 하늘로 치솟는 신성 황금 빛기둥!
             if (y % 2 == 0) {
                 set(w, cx, cy + y, gateZ, Material.YELLOW_STAINED_GLASS);
                 set(w, cx - 2, cy + y, gateZ, Material.END_ROD);
                 set(w, cx + 2, cy + y, gateZ, Material.END_ROD);
             }
         }
-        // 대전장 사방 6개 수직 황금 빛기둥 (하늘에서 내려쬐는 신광 연출!)
         int[][] beams = {{-18, 12}, {18, 12}, {-24, -4}, {24, -4}, {-14, -18}, {14, -18}};
         for (int[] b : beams) {
             for (int y = 4; y <= 44; y++) {
@@ -352,25 +407,19 @@ public final class DungeonWorldBuilder {
     }
 
     // -------------------------------------------------------------------------
-    // T7: 몽환의 심연 성채 (사진 1 아브렐슈드 모티브 — 부유 흑요석 기둥 + 보랏빛 차원 아치!)
+    // T7: 몽환의 심연 성채 (사진 1 아브렐슈드 모티브 — 부유 흑요석 성채 + 거대 보랏빛 아치 & 공중 수정!)
     // -------------------------------------------------------------------------
     private void buildTier7PhantomCitadel(World w, int cx, int cy, int cz, int r, Palette pal) {
-        buildCircularRoom(w, cx, cy, cz, r, 48, pal, true);
-        // 바닥에 빛나는 보랏빛 마법진 8각 문양
-        for (int a = 0; a < 360; a += 2) {
-            double rad = Math.toRadians(a);
-            set(w, cx + (int) Math.round(Math.cos(rad) * 16), cy - 1, cz + (int) Math.round(Math.sin(rad) * 16), Material.AMETHYST_BLOCK);
-            set(w, cx + (int) Math.round(Math.cos(rad) * 28), cy - 1, cz + (int) Math.round(Math.sin(rad) * 28), Material.CRYING_OBSIDIAN);
-        }
-        // 허공에 부서진 채 떠 있는 초대형 흑요석 거석 기둥 10개 (높이 46칸!)
-        for (int i = 0; i < 10; i++) {
-            double ang = i * Math.PI * 2.0 / 10.0;
+        buildRitualCircularArena(w, cx, cy, cz, r, 48, pal, true);
+        // 12개 부유 파단 흑요석 거석 기둥 + 공중 자수정 군집
+        for (int i = 0; i < 12; i++) {
+            double ang = i * Math.PI * 2.0 / 12.0;
             int px = cx + (int) Math.round(Math.cos(ang) * (r + 5));
             int pz = cz + (int) Math.round(Math.sin(ang) * (r + 5));
-            int baseFloat = 5 + (i % 3) * 5;
-            int height = 26 + (i % 4) * 5;
+            int baseFloat = 4 + (i % 3) * 5;
+            int height = 28 + (i % 4) * 5;
             for (int y = baseFloat; y <= baseFloat + height; y++) {
-                if (y == baseFloat + height / 2 || y == baseFloat + height / 2 + 1) continue; // 공중 파단 틈!
+                if (y == baseFloat + height / 2 || y == baseFloat + height / 2 + 1) continue;
                 for (int dx = -1; dx <= 1; dx++) {
                     for (int dz = -1; dz <= 1; dz++) {
                         if (Math.abs(dx) + Math.abs(dz) <= 1) {
@@ -382,14 +431,16 @@ public final class DungeonWorldBuilder {
                 }
             }
         }
-        // 북쪽 하늘 거대 보랏빛 초승달 차원 아치
-        for (int a = -70; a <= 70; a += 5) {
-            double rad = Math.toRadians(a);
-            int ax = cx + (int) Math.round(Math.sin(rad) * 24);
-            int ay = cy + 20 + (int) Math.round(Math.cos(rad) * 24);
-            set(w, ax, ay, cz + r + 2, Material.AMETHYST_BLOCK);
-            set(w, ax, ay - 1, cz + r + 2, Material.CRYING_OBSIDIAN);
-            if (Math.abs(a) % 20 == 0) set(w, ax, ay + 1, cz + r + 2, Material.SEA_LANTERN);
+        // 북쪽 하늘 거대 보랏빛 2중 초승달 차원 아치
+        for (int ring : new int[]{24, 30}) {
+            for (int a = -72; a <= 72; a += 4) {
+                double rad = Math.toRadians(a);
+                int ax = cx + (int) Math.round(Math.sin(rad) * ring);
+                int ay = cy + 18 + (int) Math.round(Math.cos(rad) * ring);
+                set(w, ax, ay, cz + r + 2, Material.AMETHYST_BLOCK);
+                set(w, ax, ay - 1, cz + r + 2, Material.CRYING_OBSIDIAN);
+                if (Math.abs(a) % 16 == 0) set(w, ax, ay + 1, cz + r + 2, Material.SEA_LANTERN);
+            }
         }
     }
 
@@ -397,15 +448,7 @@ public final class DungeonWorldBuilder {
     // T8: 성좌의 천공 대성전 (사진 4 아스트랄 천룡 모티브 — 3중 기울어진 거대 성좌 고리!)
     // -------------------------------------------------------------------------
     private void buildTier8AstralSanctuary(World w, int cx, int cy, int cz, int r, Palette pal) {
-        buildCircularRoom(w, cx, cy, cz, r, 54, pal, true);
-        // 바닥 백수정 + 청금석 + 바다랜턴 은하수 성좌 원반
-        for (int a = 0; a < 360; a += 2) {
-            double rad = Math.toRadians(a);
-            set(w, cx + (int) Math.round(Math.cos(rad) * 14), cy - 1, cz + (int) Math.round(Math.sin(rad) * 14), Material.SEA_LANTERN);
-            set(w, cx + (int) Math.round(Math.cos(rad) * 26), cy - 1, cz + (int) Math.round(Math.sin(rad) * 26), Material.LAPIS_BLOCK);
-            set(w, cx + (int) Math.round(Math.cos(rad) * 38), cy - 1, cz + (int) Math.round(Math.sin(rad) * 38), Material.QUARTZ_BLOCK);
-        }
-        // 하늘을 감싸는 3중 초거대 기울어진 성좌 고리 (Starlight Orbital Rings, 최고 높이 54칸!)
+        buildRitualCircularArena(w, cx, cy, cz, r, 54, pal, true);
         double[][] rings = {
                 {34.0, 26.0, 0.38, 0.0},
                 {38.0, 32.0, -0.35, 1.05},
@@ -432,20 +475,16 @@ public final class DungeonWorldBuilder {
                 set(w, bx, by, bz, m);
             }
         }
-        // 사방 부유 성좌 별기둥 8개
         for (int i = 0; i < 8; i++) {
             double ang = i * Math.PI / 4.0;
             int px = cx + (int) Math.round(Math.cos(ang) * (r + 4));
             int pz = cz + (int) Math.round(Math.sin(ang) * (r + 4));
-            for (int y = 4; y <= 24; y++) {
-                set(w, px, cy + y, pz, (y == 24 || y == 14) ? Material.SEA_LANTERN : Material.QUARTZ_PILLAR);
+            for (int y = 4; y <= 26; y++) {
+                set(w, px, cy + y, pz, (y == 26 || y == 14) ? Material.SEA_LANTERN : Material.QUARTZ_PILLAR);
             }
         }
     }
 
-    /**
-     * 야생 거대 관문 랜드마크 건축 (최초 발견 해금용!)
-     */
     public void buildOverworldGateway(Location center, DungeonTier tier) {
         World w = center.getWorld();
         if (w == null) return;
@@ -460,7 +499,7 @@ public final class DungeonWorldBuilder {
                 }
             }
         }
-        buildArch(w, cx, cy, cz, 4, 9, pal.pillar, pal.accent, pal.light);
+        buildGrandArch(w, cx, cy, cz, 4, 9, pal);
         for (int dx = -2; dx <= 2; dx++) {
             for (int dy = 1; dy <= 6; dy++) {
                 set(w, cx + dx, cy + dy, cz, Material.PURPLE_STAINED_GLASS_PANE);
@@ -470,33 +509,49 @@ public final class DungeonWorldBuilder {
     }
 
     // -------------------------------------------------------------------------
-    // 공용 건축 프리미티브
+    // 입체 원형 성전 아레나 (동심원 마법진 바닥 + 2단 원형 극장 벽면 — 단순 체커보드 완전 폐기!)
     // -------------------------------------------------------------------------
-    private void buildCircularRoom(World w, int cx, int cy, int cz, int r, int h, Palette pal, boolean openSky) {
+    private void buildRitualCircularArena(World w, int cx, int cy, int cz, int r, int h, Palette pal, boolean openSky) {
         int r2 = r * r;
         int wallInner2 = (r - 1) * (r - 1);
+        int stepRing2 = (r - 3) * (r - 3);
+        int midRingA = (r / 2) * (r / 2);
+        int midRingB = (r / 2 - 1) * (r / 2 - 1);
+
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
                 int d2 = dx * dx + dz * dz;
                 if (d2 > r2) continue;
                 boolean edge = d2 >= wallInner2;
-                Material floorMat = edge ? pal.pillar
-                        : (d2 <= 16 ? pal.accent : ((dx + dz) % 2 == 0 ? pal.floorA : pal.floorB));
+                boolean stepRim = !edge && d2 >= stepRing2;
+                boolean spoke = (Math.abs(dx) <= 1 || Math.abs(dz) <= 1 || Math.abs(Math.abs(dx) - Math.abs(dz)) <= 1);
+                boolean ring = (d2 <= midRingA && d2 >= midRingB) || (d2 <= 25 && d2 >= 16);
+
+                Material floorMat;
+                if (edge) floorMat = pal.pillar;
+                else if (d2 <= 9) floorMat = pal.accent;
+                else if (ring) floorMat = (spoke ? pal.light : pal.accent);
+                else if (spoke && d2 > 25) floorMat = pal.carpet;
+                else floorMat = pal.floorA;
+
                 set(w, cx + dx, cy - 1, cz + dz, floorMat);
                 set(w, cx + dx, cy - 2, cz + dz, pal.subFloor);
 
-                int maxClear = openSky ? 18 : h;
+                int maxClear = openSky ? 20 : h;
                 for (int y = 0; y <= maxClear; y++) {
                     if (edge) {
                         if (!openSky) {
-                            set(w, cx + dx, cy + y, cz + dz, (y == 0 || y == h) ? pal.pillar : pal.wall);
-                        } else if (y <= 2) {
-                            set(w, cx + dx, cy + y, cz + dz, y == 2 ? pal.accent : pal.pillar);
+                            set(w, cx + dx, cy + y, cz + dz, (y <= 1 || y == h) ? pal.pillar : pal.wall);
+                        } else if (y <= 3) {
+                            set(w, cx + dx, cy + y, cz + dz, y == 3 ? pal.accent : pal.pillar);
                         } else {
                             set(w, cx + dx, cy + y, cz + dz, Material.AIR);
                         }
+                    } else if (stepRim && y == 0 && Math.abs(dx) > 5) {
+                        // 원형 극장 1단 계단 테두리 (입구 통로 제외)
+                        set(w, cx + dx, cy, cz + dz, pal.floorB);
                     } else if (!openSky && y == h) {
-                        set(w, cx + dx, cy + y, cz + dz, ((dx + dz) % 6 == 0) ? pal.light : pal.roof);
+                        set(w, cx + dx, cy + y, cz + dz, (spoke && (dx + dz) % 6 == 0) ? pal.light : pal.roof);
                     } else {
                         set(w, cx + dx, cy + y, cz + dz, Material.AIR);
                     }
@@ -514,8 +569,10 @@ public final class DungeonWorldBuilder {
                 set(w, cx + x, cy - 1, z, rail ? pal.pillar : (Math.abs(x) <= 1 ? pal.carpet : pal.floorA));
                 set(w, cx + x, cy - 2, z, pal.subFloor);
                 for (int y = 0; y <= 10; y++) {
-                    if (rail && y <= 1) {
-                        set(w, cx + x, cy + y, z, y == 1 && z % 4 == 0 ? pal.light : pal.accent);
+                    if (rail && y <= 2) {
+                        if (y == 2 && z % 4 == 0) set(w, cx + x, cy + y, z, pal.light);
+                        else if (y <= 1) set(w, cx + x, cy + y, z, y == 1 ? pal.accent : pal.pillar);
+                        else set(w, cx + x, cy + y, z, Material.AIR);
                     } else {
                         set(w, cx + x, cy + y, z, Material.AIR);
                     }
@@ -524,16 +581,20 @@ public final class DungeonWorldBuilder {
         }
     }
 
-    private void buildArch(World w, int cx, int cy, int cz, int halfW, int height,
-                           Material pillar, Material accent, Material light) {
+    private void buildGrandArch(World w, int cx, int cy, int cz, int halfW, int height, Palette pal) {
         for (int y = 0; y <= height; y++) {
-            set(w, cx - halfW, cy + y, cz, pillar);
-            set(w, cx + halfW, cy + y, cz, pillar);
+            set(w, cx - halfW, cy + y, cz, y % 4 == 0 ? pal.accent : pal.pillar);
+            set(w, cx + halfW, cy + y, cz, y % 4 == 0 ? pal.accent : pal.pillar);
         }
+        // 계단식 고딕 아치 코너
+        set(w, cx - halfW + 1, cy + height - 1, cz, pal.accent);
+        set(w, cx + halfW - 1, cy + height - 1, cz, pal.accent);
+        set(w, cx - halfW + 2, cy + height, cz, pal.pillar);
+        set(w, cx + halfW - 2, cy + height, cz, pal.pillar);
         for (int x = -halfW; x <= halfW; x++) {
-            set(w, cx + x, cy + height, cz, accent);
+            set(w, cx + x, cy + height, cz, pal.accent);
             if (Math.abs(x) == halfW - 1 || x == 0) {
-                set(w, cx + x, cy + height - 1, cz, light);
+                set(w, cx + x, cy + height - 1, cz, pal.light);
             }
         }
     }
@@ -592,7 +653,7 @@ public final class DungeonWorldBuilder {
                     Material.GLOWSTONE, Material.IRON_BARS
             );
             case PHANTOM_CITADEL -> new Palette(
-                    Material.OBSIDIAN, Material.POLISHED_BLACKSTONE, Material.BLACKSTONE, Material.PURPLE_CONCRETE,
+                    Material.POLISHED_BLACKSTONE_BRICKS, Material.OBSIDIAN, Material.BLACKSTONE, Material.PURPLE_CONCRETE,
                     Material.CRYING_OBSIDIAN, Material.OBSIDIAN, Material.AMETHYST_BLOCK, Material.OBSIDIAN,
                     Material.SEA_LANTERN, Material.PURPLE_STAINED_GLASS
             );
@@ -605,17 +666,11 @@ public final class DungeonWorldBuilder {
     }
 
     private static final class VoidChunkGenerator extends ChunkGenerator {
-        @Override
-        public boolean shouldGenerateNoise() { return false; }
-        @Override
-        public boolean shouldGenerateSurface() { return false; }
-        @Override
-        public boolean shouldGenerateCaves() { return false; }
-        @Override
-        public boolean shouldGenerateDecorations() { return false; }
-        @Override
-        public boolean shouldGenerateMobs() { return false; }
-        @Override
-        public boolean shouldGenerateStructures() { return false; }
+        @Override public boolean shouldGenerateNoise() { return false; }
+        @Override public boolean shouldGenerateSurface() { return false; }
+        @Override public boolean shouldGenerateCaves() { return false; }
+        @Override public boolean shouldGenerateDecorations() { return false; }
+        @Override public boolean shouldGenerateMobs() { return false; }
+        @Override public boolean shouldGenerateStructures() { return false; }
     }
 }

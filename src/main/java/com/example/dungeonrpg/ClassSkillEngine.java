@@ -7,6 +7,7 @@ import com.example.dungeonrpg.DungeonEnums.StatType;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -16,16 +17,22 @@ import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.TextDisplay;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
+import org.joml.AxisAngle4f;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -35,10 +42,13 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 7도구 = 7직업 던전 자동 스킬 모드 엔진.
- * - 핫바 1번(인덱스 0): 선택한 강화 무기 (평타 + +3 패시브)
- * - 핫바 2~5번(인덱스 1~4): 이동기(+5) · 스킬1(+6) · 스킬2(+7) · 궁극기(+8) — 누르면 즉시 발동 후 1번 슬롯 자동 복귀!
- * - 핫바 9번(인덱스 8): 즉시 회복 엘릭서 (쿨 18초, HP 55% 회복 + 디버프 정화)
+ * 던전 RPG 전투 & 3D 시네마틱 스킬 엔진 (v1.1 대폭 상향!).
+ * - 평타: 3D 곡선 검기 아크 + 홀로그램 데미지 팝업 + 3타 X자 피니셔 폭발!
+ * - 핫바 2~5번 & 9번: 64x64 커스텀 리소스팩 RPG 스킬 버튼 아이콘 적용!
+ * - 2번 이동기: 8틱 잔상 대시/순간이동 + 출/도착 충격파 링 + 경로 슬래시!
+ * - 3번 스킬: 실제 3D 거대 검기/화염구/창파(ItemDisplay 3.5x) 고속 비행 + 낙뢰 연쇄 폭발!
+ * - 4번 스킬: 4연속 다단 난무/폭격 + 회전 검풍 기둥 (4회 연속 데미지 팝업!)
+ * - 5번 궁극기: 2중 회전 마법진 전개 + 하늘 20칸 위에서 3D 초대형 천검/운석 5자루 수직 낙하 대폭발!
  */
 public final class ClassSkillEngine {
 
@@ -48,6 +58,12 @@ public final class ClassSkillEngine {
     private final Map<UUID, Map<Integer, Long>> cooldowns = new HashMap<>();
     private final Map<UUID, Long> elixirCooldowns = new HashMap<>();
     private final Map<UUID, Long> partyAtkBuffUntil = new HashMap<>();
+    private final Map<UUID, Integer> basicComboCount = new HashMap<>();
+    private final java.util.Set<UUID> activeSkillDamage = new java.util.HashSet<>();
+
+    public boolean isApplyingSkillDamage(UUID attackerId) {
+        return activeSkillDamage.contains(attackerId);
+    }
 
     public ClassSkillEngine(DungeonRPGPlugin plugin) {
         this.plugin = plugin;
@@ -62,10 +78,11 @@ public final class ClassSkillEngine {
             meta.displayName(Component.text("✦ 던전 즉시 회복 엘릭서", NamedTextColor.RED, TextDecoration.BOLD)
                     .decoration(TextDecoration.ITALIC, false));
             meta.lore(List.of(
-                    Component.text("던전 내 9번 슬롯에서 즉시 사용 가능합니다.", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("효과: 최대 체력 55% 즉시 회복 + 디버프 정화", NamedTextColor.GREEN).decoration(TextDecoration.ITALIC, false),
+                    Component.text("던전 9번 슬롯에서 즉시 회복!", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
+                    Component.text("효과: 최대 체력 55% 회복 + 디버프 정화", NamedTextColor.GREEN).decoration(TextDecoration.ITALIC, false),
                     Component.text("쿨타임: " + plugin.getElixirCooldownSec() + "초", NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false)
             ));
+            meta.setItemModel(new NamespacedKey("customforge", "skill_elixir"));
             meta.setEnchantmentGlintOverride(true);
             meta.getPersistentDataContainer().set(elixirKey, PersistentDataType.BYTE, (byte) 1);
             stack.setItemMeta(meta);
@@ -104,9 +121,10 @@ public final class ClassSkillEngine {
                 lore.add(Component.text("쿨타임: " + skill.cooldownSec() + "초" + (skill.canCounter() ? " · ⚡카운터 가능" : ""),
                         NamedTextColor.AQUA).decoration(TextDecoration.ITALIC, false));
                 if (!unlocked) {
-                    lore.add(Component.text("장비 +" + req + "강 이상 달성 시 해금됩니다!", NamedTextColor.RED).decoration(TextDecoration.ITALIC, false));
+                    lore.add(Component.text("장비 +" + req + "강 이상 달성 시 해금!", NamedTextColor.RED).decoration(TextDecoration.ITALIC, false));
                 }
                 meta.lore(lore);
+                meta.setItemModel(new NamespacedKey("customforge", unlocked ? skill.skillModelId() : "skill_locked"));
                 if (unlocked) meta.setEnchantmentGlintOverride(true);
                 meta.getPersistentDataContainer().set(skillTagKey, PersistentDataType.INTEGER, slot);
                 icon.setItemMeta(meta);
@@ -117,6 +135,39 @@ public final class ClassSkillEngine {
             player.getInventory().setItem(8, createElixir(elixirCount));
         }
         player.getInventory().setHeldItemSlot(0);
+    }
+
+    // =========================================================================
+    // 찰진 평타 3D 검기 아크 + 3타 X자 피니셔 + 홀로그램 데미지 팝업!
+    // =========================================================================
+    public double handleJuicyBasicHit(Player attacker, LivingEntity victim, double baseDamage,
+                                      RpgClass cls, DungeonSessionManager.DungeonInstance inst) {
+        int combo = basicComboCount.merge(attacker.getUniqueId(), 1, Integer::sum);
+        boolean finisher = (combo % 3 == 0);
+        Color slashCol = classColor(cls);
+        Location center = victim.getLocation().add(0, 1.15, 0);
+        Vector fwd = attacker.getEyeLocation().getDirection().normalize();
+
+        // 1) 매 평타마다 3D 곡선 검기 아크! (1타 우→좌, 2타 좌→우, 3타 초대형 X자 피니셔!)
+        double tilt = (combo % 3 == 1) ? 0.35 : ((combo % 3 == 2) ? -0.35 : 0.65);
+        spawnSlashArc(attacker.getLocation().add(0, 1.15, 0), fwd, 3.0, tilt, slashCol, 1.4f);
+        victim.getWorld().spawnParticle(Particle.SWEEP_ATTACK, center, 2, 0.3, 0.2, 0.3, 0.0);
+        victim.getWorld().spawnParticle(Particle.CRIT, center, 8, 0.35, 0.35, 0.35, 0.15);
+
+        double finalDmg = baseDamage;
+        if (finisher) {
+            // 3타 피니셔: 반대 대각선 X자 검기 + 충격파 링 + 보너스 피해 +35%!
+            spawnSlashArc(attacker.getLocation().add(0, 1.15, 0), fwd, 3.8, -0.65, Color.WHITE, 1.8f);
+            drawGroundRing(victim.getLocation(), 3.2, slashCol, 1.4f);
+            victim.getWorld().spawnParticle(Particle.FLAME, center, 16, 0.6, 0.4, 0.6, 0.08);
+            attacker.playSound(center, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.0f, 1.25f);
+            finalDmg *= 1.35;
+            if (cls == RpgClass.TIDAL_ORACLE) {
+                healParty(attacker, inst.onlineParty(), 0.08, 10.0, Particle.HEART);
+            }
+        }
+        spawnDamagePopup(center, finalDmg, finisher);
+        return finalDmg;
     }
 
     public boolean tryUseElixir(Player player, DungeonSessionManager.DungeonInstance inst) {
@@ -143,9 +194,10 @@ public final class ClassSkillEngine {
         player.removePotionEffect(PotionEffectType.WITHER);
         player.removePotionEffect(PotionEffectType.POISON);
         player.removePotionEffect(PotionEffectType.SLOWNESS);
-        player.getWorld().spawnParticle(Particle.HEART, player.getLocation().add(0, 1.3, 0), 14, 0.5, 0.5, 0.5, 0.05);
+        drawGroundRing(player.getLocation(), 2.5, Color.LIME, 1.5f);
+        player.getWorld().spawnParticle(Particle.HEART, player.getLocation().add(0, 1.4, 0), 18, 0.6, 0.5, 0.6, 0.06);
         player.playSound(player.getLocation(), Sound.ENTITY_GENERIC_DRINK, 1.0f, 1.3f);
-        player.sendActionBar(Component.text("✦ [엘릭서 사용!] 체력 +" + String.format("%.1f", heal) + " 회복!", NamedTextColor.GREEN, TextDecoration.BOLD));
+        player.sendActionBar(Component.text("✦ [엘릭서!] 체력 +" + String.format("%.1f", heal) + " 회복!", NamedTextColor.GREEN, TextDecoration.BOLD));
         inst.recordElixirUsed(player.getUniqueId());
         return true;
     }
@@ -159,7 +211,7 @@ public final class ClassSkillEngine {
 
         int req = cls.requiredEnhanceForSlot(hotbarSlot);
         if (ps.enhanceLevel < req) {
-            player.sendActionBar(Component.text("[" + skill.name() + "] 장비 +" + req + "강 이상부터 사용 가능합니다!", NamedTextColor.RED));
+            player.sendActionBar(Component.text("[" + skill.name() + "] 장비 +" + req + "강 이상부터 해금!", NamedTextColor.RED));
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6f, 1.0f);
             return;
         }
@@ -173,153 +225,365 @@ public final class ClassSkillEngine {
             return;
         }
 
-        // 가속 스탯 + 질풍 버프 쿨감 계산
         int hastePts = plugin.getPlayerStat(player.getUniqueId(), StatType.HASTE);
         double cdr = Math.min(0.45, hastePts * 0.02 + (ps.midBuff == MidBossBuff.TEMPEST ? 0.25 : 0.0));
         long actualCdMs = Math.max(2_000L, Math.round(skill.cooldownSec() * 1000.0 * (1.0 - cdr)));
         pCd.put(hotbarSlot, now + actualCdMs);
 
-        // 기본 스킬 공격력 계산 (강화 + 스탯 + 버프 + 직업)
         int strPts = plugin.getPlayerStat(player.getUniqueId(), StatType.STR);
         int agiPts = plugin.getPlayerStat(player.getUniqueId(), StatType.AGI);
-        double basePower = (12.0 + ps.enhanceLevel * 3.8) * cls.dmgMult * skill.damageScale();
+        double basePower = (15.0 + ps.enhanceLevel * 4.2) * cls.dmgMult * skill.damageScale();
         basePower *= (1.0 + strPts * 0.03);
         if (ps.midBuff == MidBossBuff.ONSLAUGHT) basePower *= 1.22;
         if (now < partyAtkBuffUntil.getOrDefault(player.getUniqueId(), 0L)) basePower *= 1.20;
 
-        // 치명타 판정
-        double critChance = 0.15 + agiPts * 0.015 + (cls == RpgClass.ARCHER ? 0.15 : 0.0);
+        double critChance = 0.18 + agiPts * 0.015 + (cls == RpgClass.ARCHER ? 0.15 : 0.0);
         boolean crit = ThreadLocalRandom.current().nextDouble() < critChance;
         if (crit) basePower *= 1.40;
-
         double staggerPower = skill.staggerPower() * cls.staggerMult;
 
-        executeClassSkillVisualAndHit(player, cls, hotbarSlot, skill, basePower, staggerPower, crit, inst);
+        executeCinematicSkill(player, cls, hotbarSlot, skill, basePower, staggerPower, crit, inst);
     }
 
-    private void executeClassSkillVisualAndHit(Player player, RpgClass cls, int slot, SkillDef skill,
-                                               double damage, double stagger, boolean crit,
-                                               DungeonSessionManager.DungeonInstance inst) {
+    private void executeCinematicSkill(Player player, RpgClass cls, int slot, SkillDef skill,
+                                       double damage, double stagger, boolean crit,
+                                       DungeonSessionManager.DungeonInstance inst) {
         Location eye = player.getEyeLocation();
         Vector dir = eye.getDirection().normalize();
         World w = player.getWorld();
+        Color col = classColor(cls);
         List<Player> party = inst.onlineParty();
 
-        // 슬롯 1 (이동기 공통/직업별)
+        // ---------------------------------------------------------------------
+        // [2번] 고속 이동기 — 출발 폭발 링 + 8틱 연속 잔상 트레일 + 도착 충격파 + 경로 일섬!
+        // ---------------------------------------------------------------------
         if (slot == 1) {
+            Location startLoc = player.getLocation().clone();
+            drawGroundRing(startLoc, 3.0, col, 1.6f);
+            w.spawnParticle(Particle.EXPLOSION, startLoc.clone().add(0, 0.8, 0), 1, 0.2, 0.2, 0.2, 0.0);
+
             if (cls == RpgClass.ARCHER) {
-                Vector back = dir.clone().multiply(-1.25).setY(0.45);
-                player.setVelocity(back);
-                player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 1, true, false, true));
-                w.spawnParticle(Particle.CLOUD, player.getLocation(), 18, 0.5, 0.2, 0.5, 0.1);
-                w.playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 1.4f);
+                player.setVelocity(dir.clone().multiply(-1.55).setY(0.48));
+                player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 70, 1, true, false, true));
+                spawnSlashArc(startLoc.clone().add(0, 1.2, 0), dir, 4.2, 0.0, col, 1.8f);
+                hitLineEnemies(player, eye, dir, 10.0, 3.0, damage, stagger, skill.canCounter(), crit, inst, col);
             } else if (cls == RpgClass.MAGE || cls == RpgClass.REAPER) {
-                Location dest = findSafeBlink(player, 8.0);
-                w.spawnParticle(cls == RpgClass.MAGE ? Particle.PORTAL : Particle.SMOKE, player.getLocation().add(0, 1, 0), 22, 0.4, 0.6, 0.4, 0.1);
+                Location dest = findSafeBlink(player, 9.5);
+                drawLineBeam(startLoc.clone().add(0, 1.1, 0), dest.clone().add(0, 1.1, 0), col, 1.8f);
                 player.teleport(dest);
-                w.spawnParticle(cls == RpgClass.MAGE ? Particle.END_ROD : Particle.SOUL_FIRE_FLAME, dest.clone().add(0, 1, 0), 22, 0.4, 0.6, 0.4, 0.1);
-                w.playSound(dest, Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.3f);
-                hitNearbyEnemies(player, dest, 4.0, damage, stagger, skill.canCounter(), crit, inst);
+                drawGroundRing(dest, 4.2, col, 1.8f);
+                spawnSlashArc(dest.clone().add(0, 1.2, 0), dir, 4.5, 0.4, Color.WHITE, 1.8f);
+                w.spawnParticle(Particle.END_ROD, dest.clone().add(0, 1.0, 0), 30, 1.2, 0.8, 1.2, 0.12);
+                hitNearbyEnemies(player, dest, 5.0, damage, stagger, skill.canCounter(), crit, inst);
             } else {
-                Vector dash = dir.clone().setY(0.18).normalize().multiply(1.45);
+                Vector dash = dir.clone().setY(0.18).normalize().multiply(1.75);
                 player.setVelocity(dash);
-                w.spawnParticle(Particle.SWEEP_ATTACK, player.getLocation().add(0, 1, 0), 5, 0.8, 0.4, 0.8, 0.05);
-                w.playSound(player.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.0f, 1.2f);
-                hitLineEnemies(player, eye, dir, 6.5, 2.5, damage, stagger, skill.canCounter(), crit, inst, Particle.CRIT);
+                spawnSlashArc(startLoc.clone().add(0, 1.2, 0), dir, 4.5, 0.2, col, 1.8f);
+                // 8틱 동안 잔상 & 도착 충격파
+                for (int t = 1; t <= 8; t++) {
+                    int step = t;
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                        if (!player.isOnline()) return;
+                        Location cur = player.getLocation();
+                        cur.getWorld().spawnParticle(Particle.DUST, cur.clone().add(0, 1.0, 0), 10, 0.35, 0.5, 0.35, 0,
+                                new Particle.DustOptions(col, 1.7f));
+                        cur.getWorld().spawnParticle(Particle.END_ROD, cur.clone().add(0, 0.9, 0), 3, 0.25, 0.3, 0.25, 0.02);
+                        if (step == 8) {
+                            drawGroundRing(cur, 4.0, col, 1.7f);
+                            spawnSlashArc(cur.clone().add(0, 1.2, 0), dir, 4.2, -0.35, Color.WHITE, 1.7f);
+                            hitNearbyEnemies(player, cur, 4.8, damage * 0.65, stagger * 0.5, skill.canCounter(), crit, inst);
+                        }
+                    }, t);
+                }
+                hitLineEnemies(player, eye, dir, 8.0, 3.0, damage * 0.7, stagger * 0.6, skill.canCounter(), crit, inst, col);
             }
             if (cls == RpgClass.TIDAL_ORACLE) {
-                for (Player ally : party) {
-                    ally.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 80, 0, true, false, true));
-                }
+                for (Player ally : party) ally.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 90, 1, true, false, true));
             }
-            player.sendActionBar(Component.text("✦ [" + skill.name() + "] 발동!", cls.color, TextDecoration.BOLD));
+            w.playSound(startLoc, Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.0f, 1.35f);
+            player.sendActionBar(Component.text("⚡ [" + skill.name() + "] 잔상 일섬!", cls.color, TextDecoration.BOLD));
             return;
         }
 
-        // 서포터 / 버프 스킬 처리
-        if (cls == RpgClass.TIDAL_ORACLE && (slot == 2 || slot == 3 || slot == 4)) {
-            if (slot == 2) {
-                healParty(player, party, 0.30, 12.0, Particle.HEART);
-                w.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.0f, 1.3f);
-            } else if (slot == 3) {
+        // ---------------------------------------------------------------------
+        // [3번] 기본 스킬 1 — 기존 궁극기급! 실제 3D 거대 투사체/검기(ItemDisplay 3.5x) 고속 비행 + 낙뢰 폭발!
+        // ---------------------------------------------------------------------
+        if (slot == 2) {
+            if (cls == RpgClass.TIDAL_ORACLE) {
+                healParty(player, party, 0.35, 14.0, Particle.HEART);
+                drawGroundRing(player.getLocation(), 7.0, Color.AQUA, 2.0f);
+                w.spawnParticle(Particle.END_ROD, player.getLocation().add(0, 1.5, 0), 50, 3.0, 1.0, 3.0, 0.12);
+                hitNearbyEnemies(player, player.getLocation(), 7.0, damage, stagger, skill.canCounter(), crit, inst);
+                player.sendActionBar(Component.text("✦ [" + skill.name() + "] 치유 해일 폭발!", NamedTextColor.AQUA, TextDecoration.BOLD));
+                return;
+            }
+            // 실제 3D 거대 검기/무기 투사체 비행!
+            Location launch = eye.clone().add(dir.clone().multiply(1.5));
+            Material projMat = switch (cls) {
+                case LANCER -> Material.TRIDENT;
+                case MAGE -> Material.FIRE_CHARGE;
+                case ARCHER -> Material.SPECTRAL_ARROW;
+                case REAPER -> Material.NETHERITE_HOE;
+                case BREAKER, CRUSHER -> Material.MACE;
+                default -> Material.DIAMOND_SWORD;
+            };
+            ItemDisplay wave = w.spawn(launch, ItemDisplay.class, d -> {
+                d.setItemStack(new ItemStack(projMat));
+                d.setBrightness(new Display.Brightness(15, 15));
+                d.setTeleportDuration(1);
+                d.setTransformation(new Transformation(
+                        new Vector3f(0, 0, 0),
+                        new AxisAngle4f((float) Math.toRadians(90), 1, 0, 0),
+                        new Vector3f(3.6f, 3.6f, 3.6f),
+                        new AxisAngle4f(0, 0, 1, 0)
+                ));
+            });
+
+            spawnSlashArc(player.getLocation().add(0, 1.2, 0), dir, 5.2, 0.0, col, 2.0f);
+            w.playSound(launch, Sound.ENTITY_WITHER_SHOOT, 0.8f, 1.2f);
+
+            for (int step = 1; step <= 10; step++) {
+                int s = step;
+                Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                    Location pos = launch.clone().add(dir.clone().multiply(s * 1.5));
+                    if (wave.isValid()) wave.teleport(pos);
+                    w.spawnParticle(Particle.DUST, pos, 18, 0.8, 0.5, 0.8, 0, new Particle.DustOptions(col, 2.0f));
+                    w.spawnParticle(Particle.END_ROD, pos, 6, 0.6, 0.4, 0.6, 0.04);
+                    w.spawnParticle(Particle.SWEEP_ATTACK, pos, 2, 0.5, 0.3, 0.5, 0.0);
+                    if (s == 5 || s == 10) {
+                        w.strikeLightningEffect(pos);
+                        w.spawnParticle(Particle.EXPLOSION, pos, 2, 0.6, 0.4, 0.6, 0.02);
+                        drawGroundRing(pos.clone().subtract(0, 1.0, 0), 4.2, col, 1.8f);
+                    }
+                    if (s == 10 && wave.isValid()) wave.remove();
+                }, step);
+            }
+            hitLineEnemies(player, eye, dir, 15.5, 3.5, damage, stagger, skill.canCounter(), crit, inst, col);
+            player.sendActionBar(Component.text("🔥 [" + skill.name() + "] 파동 발사!", cls.color, TextDecoration.BOLD));
+            return;
+        }
+
+        // ---------------------------------------------------------------------
+        // [4번] 기본 스킬 2 — 4연속 다단 난무/폭풍 (실제 4회 연속 타격 + 회오리 기둥!)
+        // ---------------------------------------------------------------------
+        if (slot == 3) {
+            if (cls == RpgClass.BERSERKER) {
+                long until = System.currentTimeMillis() + 8_000L;
+                for (Player ally : party) {
+                    partyAtkBuffUntil.put(ally.getUniqueId(), until);
+                    ally.sendActionBar(Component.text("🔥 [전장의 포효!] 8초간 공격력 +20%!", NamedTextColor.RED, TextDecoration.BOLD));
+                }
+            } else if (cls == RpgClass.BREAKER || cls == RpgClass.CRUSHER || cls == RpgClass.TIDAL_ORACLE) {
                 for (Player ally : party) {
                     ally.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 160, 1, true, false, true));
                     ally.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 120, 0, true, false, true));
-                    w.spawnParticle(Particle.NAUTILUS, ally.getLocation().add(0, 1.2, 0), 16, 0.6, 0.6, 0.6, 0.1);
+                    drawGroundRing(ally.getLocation(), 2.4, Color.YELLOW, 1.6f);
                 }
-                w.playSound(player.getLocation(), Sound.BLOCK_CONDUIT_ACTIVATE, 0.9f, 1.3f);
-            } else {
-                healParty(player, party, 0.65, 20.0, Particle.END_ROD);
-                hitNearbyEnemies(player, player.getLocation(), 9.0, damage, stagger, skill.canCounter(), crit, inst);
-                w.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.2f);
             }
-            player.sendActionBar(Component.text("✦ [" + skill.name() + "] 파티 지원 발동!", NamedTextColor.AQUA, TextDecoration.BOLD));
+
+            Location center = (cls == RpgClass.ARCHER || cls == RpgClass.MAGE)
+                    ? player.getLocation().add(dir.clone().multiply(7.0))
+                    : player.getLocation();
+
+            for (int hitIdx = 0; hitIdx < 4; hitIdx++) {
+                int h = hitIdx;
+                Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                    if (!player.isOnline()) return;
+                    Location curCenter = (cls == RpgClass.ARCHER || cls == RpgClass.MAGE) ? center : player.getLocation();
+                    double tilt = (h % 2 == 0) ? 0.55 : -0.55;
+                    spawnSlashArc(curCenter.clone().add(0, 1.3 + h * 0.25, 0), dir, 5.2, tilt, h == 3 ? Color.WHITE : col, 2.0f);
+                    // 상승하는 검풍/원소 회오리 기둥!
+                    for (int a = 0; a < 360; a += 24) {
+                        double rad = Math.toRadians(a + h * 30);
+                        double radLen = 2.0 + h * 1.1;
+                        w.spawnParticle(Particle.DUST,
+                                curCenter.getX() + Math.cos(rad) * radLen,
+                                curCenter.getY() + 0.5 + h * 0.9,
+                                curCenter.getZ() + Math.sin(rad) * radLen,
+                                1, 0, 0, 0, 0, new Particle.DustOptions(col, 1.9f));
+                    }
+                    w.spawnParticle(Particle.SWEEP_ATTACK, curCenter.clone().add(0, 1.2, 0), 6, 2.2, 0.6, 2.2, 0.0);
+                    w.playSound(curCenter, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.9f, 1.0f + h * 0.15f);
+                    if (h == 3) {
+                        w.strikeLightningEffect(curCenter);
+                        drawGroundRing(curCenter, 6.2, Color.WHITE, 2.0f);
+                    }
+                    hitNearbyEnemies(player, curCenter, 6.5, damage * 0.30, stagger * 0.28, skill.canCounter(), crit, inst);
+                }, hitIdx * 4L);
+            }
+            player.sendActionBar(Component.text("🌪 [" + skill.name() + "] 4연속 난무!", cls.color, TextDecoration.BOLD));
             return;
         }
 
-        if (cls == RpgClass.BERSERKER && slot == 3) {
-            long until = System.currentTimeMillis() + 8_000L;
+        // ---------------------------------------------------------------------
+        // [5번] 초월 궁극기 (+8 해금!) — 2중 거대 마법진 전개 + 하늘 20칸에서 3D 초대형 천검/운석 5자루 낙하 폭격!
+        // ---------------------------------------------------------------------
+        if (slot == 4) {
+            if (cls == RpgClass.TIDAL_ORACLE) {
+                healParty(player, party, 0.70, 24.0, Particle.END_ROD);
+            }
+            Location impactCenter = player.getLocation().add(dir.clone().multiply(7.0));
+
+            // 1단계: 바닥에 거대 2중 회전 마법진 전개!
+            drawGroundRing(impactCenter, 8.8, col, 2.2f);
+            drawGroundRing(impactCenter, 5.2, Color.WHITE, 2.0f);
             for (Player ally : party) {
-                partyAtkBuffUntil.put(ally.getUniqueId(), until);
-                ally.sendActionBar(Component.text("🔥 [전장의 포효!] 8초간 공격력 +20%!", NamedTextColor.RED, TextDecoration.BOLD));
+                ally.sendActionBar(Component.text("★ " + player.getName() + "의 초월 궁극기 [" + skill.name() + "] 발동!! ★",
+                        cls.color, TextDecoration.BOLD));
+                ally.playSound(ally.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.4f);
             }
-            w.playSound(player.getLocation(), Sound.ENTITY_RAVAGER_ROAR, 0.9f, 1.0f);
-            hitNearbyEnemies(player, player.getLocation(), 6.5, damage, stagger, skill.canCounter(), crit, inst);
-            return;
-        }
 
-        if (cls == RpgClass.BREAKER && slot == 3) {
-            for (Player ally : party) {
-                ally.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 140, 1, true, false, true));
-                ally.sendActionBar(Component.text("🛡 [불굴의 방벽!] 보호막 전개!", NamedTextColor.GOLD, TextDecoration.BOLD));
-            }
-            w.playSound(player.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1.0f, 0.8f);
-            hitNearbyEnemies(player, player.getLocation(), 6.0, damage, stagger, skill.canCounter(), crit, inst);
-            return;
-        }
-
-        // 공격형 스킬 1 / 스킬 2 / 궁극기 연출 & 타격
-        if (slot == 2) {
-            // 원거리/직선 스킬 1
-            Particle p = switch (cls) {
-                case MAGE -> Particle.FLAME;
-                case ARCHER -> Particle.END_ROD;
-                case REAPER -> Particle.SOUL_FIRE_FLAME;
-                case BREAKER -> Particle.EXPLOSION;
-                default -> Particle.SWEEP_ATTACK;
+            // 2단계: 하늘 20칸 위에서 3D 초대형 무기/운석 5자루가 0.15초 간격으로 수직 강하해 지면에 꽂힘!
+            Material skyMat = switch (cls) {
+                case LANCER -> Material.TRIDENT;
+                case BERSERKER -> Material.NETHERITE_AXE;
+                case ARCHER -> Material.END_ROD;
+                case BREAKER, CRUSHER -> Material.MACE;
+                case MAGE -> Material.MAGMA_BLOCK;
+                case REAPER -> Material.NETHERITE_HOE;
+                case TIDAL_ORACLE -> Material.CONDUIT;
+                default -> Material.GOLDEN_SWORD;
             };
-            double range = (cls == RpgClass.ARCHER || cls == RpgClass.MAGE) ? 16.0 : 9.0;
-            w.playSound(player.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.0f, 1.1f);
-            hitLineEnemies(player, eye, dir, range, 2.8, damage, stagger, skill.canCounter(), crit, inst, p);
-        } else if (slot == 3) {
-            // 광역 스킬 2
-            Location center = (cls == RpgClass.ARCHER) ? player.getLocation().add(dir.clone().multiply(7.0)) : player.getLocation();
-            Particle p = (cls == RpgClass.MAGE) ? Particle.SNOWFLAKE : Particle.FLAME;
-            w.spawnParticle(p, center.clone().add(0, 1.0, 0), 40, 2.5, 0.8, 2.5, 0.08);
-            w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.25f);
-            hitNearbyEnemies(player, center, 6.0, damage, stagger, skill.canCounter(), crit, inst);
-        } else if (slot == 4) {
-            // 초화려 궁극기 (+8 해금!)
-            Location targetCenter = player.getLocation().add(dir.clone().multiply(6.0));
-            w.strikeLightningEffect(targetCenter);
-            w.spawnParticle(Particle.EXPLOSION_EMITTER, targetCenter.clone().add(0, 1.5, 0), 2, 1.0, 0.5, 1.0, 0.05);
-            w.spawnParticle(Particle.END_ROD, targetCenter.clone().add(0, 2.5, 0), 75, 3.2, 2.0, 3.2, 0.12);
-            w.playSound(targetCenter, Sound.ENTITY_WITHER_SPAWN, 0.7f, 1.3f);
-            hitNearbyEnemies(player, targetCenter, 8.5, damage, stagger, skill.canCounter(), crit, inst);
-            for (Player ally : party) {
-                ally.sendActionBar(Component.text("★ " + player.getName() + "의 궁극기 [" + skill.name() + "] 폭발! ★", cls.color, TextDecoration.BOLD));
+            double[][] offsets = {{0, 0}, {3.8, 2.2}, {-3.8, 2.2}, {3.2, -3.2}, {-3.2, -3.2}};
+            for (int k = 0; k < offsets.length; k++) {
+                int idx = k;
+                double ox = offsets[k][0], oz = offsets[k][1];
+                Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                    Location ground = impactCenter.clone().add(ox, 0.2, oz);
+                    Location skyStart = ground.clone().add(0, 18.0, 0);
+                    float scale = (idx == 0) ? 7.2f : 5.0f;
+
+                    ItemDisplay giant = w.spawn(skyStart, ItemDisplay.class, d -> {
+                        d.setItemStack(new ItemStack(skyMat));
+                        d.setBrightness(new Display.Brightness(15, 15));
+                        d.setTeleportDuration(4);
+                        d.setTransformation(new Transformation(
+                                new Vector3f(0, 0, 0),
+                                new AxisAngle4f((float) Math.toRadians(135), 0, 0, 1),
+                                new Vector3f(scale, scale, scale),
+                                new AxisAngle4f(0, 0, 1, 0)
+                        ));
+                    });
+
+                    // 2틱 뒤 고속 낙하!
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                        if (giant.isValid()) giant.teleport(ground.clone().add(0, 1.5, 0));
+                    }, 2L);
+
+                    // 6틱 뒤 지면 착탄 대폭발!
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                        w.strikeLightningEffect(ground);
+                        w.spawnParticle(Particle.EXPLOSION_EMITTER, ground.clone().add(0, 1.0, 0), 1, 0.3, 0.3, 0.3, 0.0);
+                        w.spawnParticle(Particle.END_ROD, ground.clone().add(0, 2.0, 0), 45, 2.4, 2.2, 2.4, 0.18);
+                        w.spawnParticle(Particle.FLAME, ground.clone().add(0, 1.0, 0), 35, 2.0, 1.0, 2.0, 0.12);
+                        drawGroundRing(ground, idx == 0 ? 9.0 : 4.5, idx == 0 ? Color.YELLOW : col, 2.2f);
+                        w.playSound(ground, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, idx == 0 ? 0.7f : 1.0f);
+                        hitNearbyEnemies(player, ground, idx == 0 ? 9.5 : 5.5,
+                                damage * (idx == 0 ? 0.36 : 0.18), stagger * 0.24, skill.canCounter(), crit, inst);
+                    }, 6L);
+
+                    // 지면에 1.4초간 꽂혀 있다가 소멸!
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                        if (giant.isValid()) giant.remove();
+                    }, 34L);
+                }, k * 3L);
             }
         }
+    }
+
+    // =========================================================================
+    // 시각 연출 프리미티브 (3D 검기 아크 · 빔 · 마법진 링 · 홀로그램 데미지 팝업)
+    // =========================================================================
+    private void spawnSlashArc(Location origin, Vector forward, double radius, double tiltAngle, Color color, float size) {
+        World w = origin.getWorld();
+        if (w == null) return;
+        Vector fwd = forward.clone().setY(0);
+        if (fwd.lengthSquared() < 0.001) fwd = new Vector(0, 0, 1);
+        fwd.normalize();
+        Vector right = new Vector(-fwd.getZ(), 0, fwd.getX()).normalize();
+        Particle.DustOptions dust = new Particle.DustOptions(color, size);
+
+        for (int deg = -68; deg <= 68; deg += 8) {
+            double rad = Math.toRadians(deg);
+            double fx = Math.cos(rad) * radius;
+            double rx = Math.sin(rad) * radius;
+            double dy = Math.sin(rad) * Math.sin(tiltAngle) * 1.5;
+            Location pt = origin.clone()
+                    .add(fwd.clone().multiply(fx))
+                    .add(right.clone().multiply(rx))
+                    .add(0, dy, 0);
+            w.spawnParticle(Particle.DUST, pt, 1, 0, 0, 0, 0, dust);
+        }
+    }
+
+    private void drawGroundRing(Location center, double radius, Color color, float size) {
+        World w = center.getWorld();
+        if (w == null) return;
+        Particle.DustOptions dust = new Particle.DustOptions(color, size);
+        for (int a = 0; a < 360; a += 12) {
+            double rad = Math.toRadians(a);
+            w.spawnParticle(Particle.DUST,
+                    center.getX() + Math.cos(rad) * radius,
+                    center.getY() + 0.2,
+                    center.getZ() + Math.sin(rad) * radius,
+                    1, 0, 0, 0, 0, dust);
+        }
+    }
+
+    private void drawLineBeam(Location from, Location to, Color color, float size) {
+        World w = from.getWorld();
+        if (w == null) return;
+        Vector diff = to.toVector().subtract(from.toVector());
+        double len = diff.length();
+        if (len < 0.1) return;
+        Vector step = diff.normalize().multiply(0.5);
+        Particle.DustOptions dust = new Particle.DustOptions(color, size);
+        Location cur = from.clone();
+        for (double d = 0; d < len; d += 0.5) {
+            w.spawnParticle(Particle.DUST, cur, 1, 0, 0, 0, 0, dust);
+            cur.add(step);
+        }
+    }
+
+    private void spawnDamagePopup(Location loc, double dmg, boolean crit) {
+        World w = loc.getWorld();
+        if (w == null) return;
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+        Location spawnLoc = loc.clone().add(rng.nextDouble(-0.7, 0.7), rng.nextDouble(0.4, 1.1), rng.nextDouble(-0.7, 0.7));
+        TextDisplay td = w.spawn(spawnLoc, TextDisplay.class, d -> {
+            d.text(crit
+                    ? Component.text("⚡ " + String.format("%.0f!", dmg), NamedTextColor.GOLD, TextDecoration.BOLD)
+                    : Component.text("✦ " + String.format("%.0f", dmg), NamedTextColor.WHITE, TextDecoration.BOLD));
+            d.setBillboard(Display.Billboard.CENTER);
+            d.setSeeThrough(true);
+            d.setShadowed(true);
+            d.setBrightness(new Display.Brightness(15, 15));
+            d.setTeleportDuration(8);
+        });
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (td.isValid()) td.teleport(spawnLoc.clone().add(0, 0.75, 0));
+        }, 1L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (td.isValid()) td.remove();
+        }, 13L);
+    }
+
+    private Color classColor(RpgClass cls) {
+        return switch (cls) {
+            case BLADEMASTER -> Color.fromRGB(90, 230, 255);
+            case LANCER -> Color.fromRGB(40, 180, 255);
+            case BERSERKER -> Color.fromRGB(255, 65, 45);
+            case ARCHER -> Color.fromRGB(110, 255, 130);
+            case BREAKER, CRUSHER -> Color.fromRGB(255, 195, 50);
+            case MAGE -> Color.fromRGB(215, 95, 255);
+            case REAPER -> Color.fromRGB(165, 55, 235);
+            case TIDAL_ORACLE -> Color.fromRGB(60, 240, 225);
+        };
     }
 
     private void hitLineEnemies(Player attacker, Location origin, Vector dir, double length, double width,
                                 double dmg, double stagger, boolean canCounter, boolean crit,
-                                DungeonSessionManager.DungeonInstance inst, Particle trail) {
-        World w = origin.getWorld();
-        if (w == null) return;
-        for (double d = 1.5; d <= length; d += 1.2) {
-            w.spawnParticle(trail, origin.clone().add(dir.clone().multiply(d)), 3, 0.25, 0.25, 0.25, 0.02);
-        }
+                                DungeonSessionManager.DungeonInstance inst, Color col) {
         List<LivingEntity> hit = new ArrayList<>();
         for (Entity e : attacker.getNearbyEntities(length + 2, 5.0, length + 2)) {
             if (!(e instanceof LivingEntity le) || le instanceof Player) continue;
@@ -339,7 +603,7 @@ public final class ClassSkillEngine {
         World w = center.getWorld();
         if (w == null) return;
         List<LivingEntity> hit = new ArrayList<>();
-        for (Entity e : w.getNearbyEntities(center, radius, 5.0, radius)) {
+        for (Entity e : w.getNearbyEntities(center, radius, 6.0, radius)) {
             if (e instanceof LivingEntity le && !(le instanceof Player) && isDungeonTarget(le)) {
                 hit.add(le);
             }
@@ -357,10 +621,16 @@ public final class ClassSkillEngine {
                 if (rig.isGroggy(ab)) finalDmg *= 1.25;
                 rig.applyStaggerAndCounter(ab, attacker, stagger, canCounter, inst.onlineParty());
             }
-            le.damage(finalDmg, attacker);
+            try {
+                activeSkillDamage.add(attacker.getUniqueId());
+                le.damage(finalDmg, attacker);
+            } finally {
+                activeSkillDamage.remove(attacker.getUniqueId());
+            }
             inst.recordDamage(attacker.getUniqueId(), finalDmg);
+            spawnDamagePopup(le.getLocation().add(0, 1.4, 0), finalDmg, crit);
             if (crit) {
-                le.getWorld().spawnParticle(Particle.CRIT, le.getLocation().add(0, 1.2, 0), 10, 0.4, 0.4, 0.4, 0.1);
+                le.getWorld().spawnParticle(Particle.CRIT, le.getLocation().add(0, 1.2, 0), 12, 0.4, 0.4, 0.4, 0.12);
             }
         }
     }
@@ -373,7 +643,7 @@ public final class ClassSkillEngine {
             AttributeInstance maxA = ally.getAttribute(Attribute.MAX_HEALTH);
             double maxHp = maxA != null ? maxA.getValue() : 20.0;
             ally.setHealth(Math.min(maxHp, ally.getHealth() + maxHp * ratio));
-            ally.getWorld().spawnParticle(p, ally.getLocation().add(0, 1.4, 0), 12, 0.5, 0.5, 0.5, 0.04);
+            ally.getWorld().spawnParticle(p, ally.getLocation().add(0, 1.4, 0), 14, 0.5, 0.5, 0.5, 0.04);
         }
     }
 
@@ -401,5 +671,6 @@ public final class ClassSkillEngine {
         cooldowns.remove(uuid);
         elixirCooldowns.remove(uuid);
         partyAtkBuffUntil.remove(uuid);
+        basicComboCount.remove(uuid);
     }
 }

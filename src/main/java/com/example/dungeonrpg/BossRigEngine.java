@@ -110,36 +110,66 @@ public final class BossRigEngine {
                                    double hpScale, double atkScale, List<Player> party) {
         World w = loc.getWorld();
         if (w == null) return null;
+        loc.getChunk().load();
         EntityType type = switch (tier) {
-            case ANCIENT_GROVE -> EntityType.VINDICATOR;
+            case ANCIENT_GROVE -> EntityType.BOGGED;
             case SUNLIT_TOMB -> EntityType.HUSK;
             case ABYSSAL_SANCTUM -> EntityType.DROWNED;
             case FROSTPEAK_CITADEL -> EntityType.STRAY;
             case SOUL_CATACOMB -> EntityType.WITHER_SKELETON;
             case DIVINITY_GATE -> EntityType.PIGLIN_BRUTE;
-            case PHANTOM_CITADEL -> EntityType.EVOKER;
+            case PHANTOM_CITADEL -> EntityType.WITHER_SKELETON;
             case ASTRAL_SANCTUARY -> EntityType.BREEZE;
+        };
+        String midTitle = switch (tier) {
+            case ANCIENT_GROVE -> "고대목 감시자";
+            case SUNLIT_TOMB -> "태양 사막 수호병";
+            case ABYSSAL_SANCTUM -> "심해 삼지창 근위병";
+            case FROSTPEAK_CITADEL -> "빙하 처형자";
+            case SOUL_CATACOMB -> "영혼 기사단장";
+            case DIVINITY_GATE -> "황금 도가니 기사";
+            case PHANTOM_CITADEL -> "몽환 수정 감시자";
+            case ASTRAL_SANCTUARY -> "성좌 수호천사";
         };
         LivingEntity le = (LivingEntity) w.spawnEntity(loc, type);
         double maxHp = tier.baseBossHp * 0.42 * diff.hpMult * hpScale;
         double atk = tier.baseBossAtk * 0.72 * diff.atkMult * atkScale;
-        configureBossEntity(le, "중간보스 · " + tier.dungeonName + " 수호자", maxHp, atk, 1.45, false, tier);
+        configureBossEntity(le, "중간보스 · " + midTitle, maxHp, atk, 1.65, false, tier);
 
-        BossBar hpBar = Bukkit.createBossBar("⚔ [중간보스] " + tier.dungeonName + " 수호자", BarColor.YELLOW, BarStyle.SEGMENTED_10);
+        BossBar hpBar = Bukkit.createBossBar("⚔ [중간보스] " + midTitle, BarColor.YELLOW, BarStyle.SEGMENTED_10);
         BossBar stagBar = Bukkit.createBossBar("무력화 게이지", BarColor.WHITE, BarStyle.SEGMENTED_6);
         for (Player p : party) {
             hpBar.addPlayer(p);
             stagBar.addPlayer(p);
         }
         ActiveBoss ab = new ActiveBoss(le, tier, diff, false, hpBar, stagBar, tier.baseStaggerMax * 0.6);
+        attachMidBossRigParts(ab);
         activeBosses.put(le.getUniqueId(), ab);
         return ab;
+    }
+
+    private void attachMidBossRigParts(ActiveBoss ab) {
+        World w = ab.entity.getWorld();
+        Location base = ab.entity.getLocation();
+        switch (ab.tier) {
+            case ANCIENT_GROVE -> ab.rigParts.add(spawnModelDisplay(w, base, Material.DIAMOND_AXE, null, 2.5f));
+            case SUNLIT_TOMB -> ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_SWORD, null, 2.6f));
+            case ABYSSAL_SANCTUM -> ab.rigParts.add(spawnModelDisplay(w, base, Material.TRIDENT, null, 2.8f));
+            case FROSTPEAK_CITADEL -> ab.rigParts.add(spawnModelDisplay(w, base, Material.BLUE_ICE, null, 2.2f));
+            case SOUL_CATACOMB -> ab.rigParts.add(spawnModelDisplay(w, base, Material.IRON_AXE, "mid_halberd", 3.4f));
+            case DIVINITY_GATE -> ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_SWORD, "mid_spear", 3.6f));
+            case PHANTOM_CITADEL -> ab.rigParts.add(spawnModelDisplay(w, base, Material.AMETHYST_CLUSTER, "mid_orb_crown", 3.2f));
+            case ASTRAL_SANCTUARY -> ab.rigParts.add(spawnModelDisplay(w, base, Material.END_ROD, "mid_wings", 4.0f));
+        }
     }
 
     public ActiveBoss spawnFinalBoss(Location loc, DungeonTier tier, Difficulty diff,
                                      double hpScale, double atkScale, List<Player> party) {
         World w = loc.getWorld();
         if (w == null) return null;
+        loc.getChunk().load();
+        w.strikeLightningEffect(loc);
+        w.spawnParticle(Particle.END_ROD, loc.clone().add(0, 3.0, 0), 75, 2.2, 3.5, 2.2, 0.18);
 
         EntityType baseType = switch (tier) {
             case ANCIENT_GROVE -> EntityType.IRON_GOLEM;
@@ -290,7 +320,7 @@ public final class BossRigEngine {
     private ItemDisplay spawnModelDisplay(World w, Location loc, Material fallback, String modelId, float scale) {
         ItemStack stack = new ItemStack(fallback);
         ItemMeta meta = stack.getItemMeta();
-        if (meta != null) {
+        if (meta != null && modelId != null && !modelId.isBlank()) {
             meta.setItemModel(new NamespacedKey("customforge", modelId));
             stack.setItemMeta(meta);
         }
@@ -386,6 +416,24 @@ public final class BossRigEngine {
         double rightZ = -Math.sin(yawRad);
         double fwdX = -Math.sin(yawRad);
         double fwdZ = Math.cos(yawRad);
+
+        // 중간보스 고유 3D 파츠 애니메이션!
+        if (!ab.finalBoss) {
+            if (!ab.rigParts.isEmpty()) {
+                Display part = ab.rigParts.get(0);
+                if (ab.tier == DungeonTier.PHANTOM_CITADEL) {
+                    part.teleport(base.clone().add(Math.cos(t) * 0.4, 3.6 + Math.sin(t) * 0.25, Math.sin(t) * 0.4));
+                    if (ab.patternTick % 3 == 0) w.spawnParticle(Particle.DRAGON_BREATH, base.clone().add(0, 2.0, 0), 4, 0.8, 0.6, 0.8, 0.01);
+                } else if (ab.tier == DungeonTier.ASTRAL_SANCTUARY) {
+                    part.teleport(base.clone().add(-fwdX * 0.7, 2.4 + Math.sin(t) * 0.25, -fwdZ * 0.7));
+                    if (ab.patternTick % 3 == 0) w.spawnParticle(Particle.END_ROD, base.clone().add(0, 2.2, 0), 4, 0.9, 0.6, 0.9, 0.02);
+                } else {
+                    part.teleport(base.clone().add(rightX * 1.4 + fwdX * 0.5, 2.3 + Math.sin(t) * 0.25, rightZ * 1.4 + fwdZ * 0.5));
+                    if (ab.patternTick % 4 == 0) w.spawnParticle(Particle.FLAME, base.clone().add(0, 1.8, 0), 3, 0.6, 0.5, 0.6, 0.01);
+                }
+            }
+            return;
+        }
 
         switch (ab.tier) {
             case SOUL_CATACOMB -> {

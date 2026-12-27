@@ -34,10 +34,12 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.block.data.Ageable;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.CompassMeta;
@@ -62,7 +64,9 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public final class DungeonRPGPlugin extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
 
-    private static final int TOTAL_STAT_POINTS = 20;
+    private static final int BASE_STAT_POINTS = 5;
+    private static final int MAX_STAT_POINTS = 40;
+    private static final int LIFE_EXP_PER_POINT = 100;
 
     private DungeonWorldBuilder worldBuilder;
     private BossRigEngine bossRigEngine;
@@ -94,9 +98,11 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
     private final Map<UUID, Set<String>> unlockedDungeons = new HashMap<>();
     private final Map<UUID, Map<String, Long>> cooldownMap = new HashMap<>();
     private final Map<UUID, EnumMap<StatType, Integer>> playerStats = new HashMap<>();
+    private final Map<UUID, Integer> playerLifeExp = new HashMap<>();
     private final Map<DungeonTier, Location> overworldGateways = new EnumMap<>(DungeonTier.class);
 
     private BukkitTask rigTask;
+    private BukkitTask ambientTask;
     private BukkitTask gatewayScanTask;
     private BukkitTask saveTask;
 
@@ -125,6 +131,10 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
         rigTask = Bukkit.getScheduler().runTaskTimer(this, () ->
                 bossRigEngine.tickAllBosses(sessionManager.collectBossParties()), 2L, 2L);
 
+        // 10틱(0.5초)마다 던전 테마 분위기 파티클 & 봉인석 연출
+        ambientTask = Bukkit.getScheduler().runTaskTimer(this, () ->
+                sessionManager.tickAmbientEffects(), 10L, 10L);
+
         // 2초마다 야생 거대 관문 발견 proximity 체크
         gatewayScanTask = Bukkit.getScheduler().runTaskTimer(this, this::scanGatewayDiscoveries, 40L, 40L);
 
@@ -137,6 +147,7 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
     @Override
     public void onDisable() {
         if (rigTask != null) rigTask.cancel();
+        if (ambientTask != null) ambientTask.cancel();
         if (gatewayScanTask != null) gatewayScanTask.cancel();
         if (saveTask != null) saveTask.cancel();
         if (sessionManager != null) sessionManager.cleanupAll();
@@ -214,6 +225,14 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
                 } catch (IllegalArgumentException ignored) {}
             }
         }
+        ConfigurationSection lSec = dataConfig.getConfigurationSection("life-exp");
+        if (lSec != null) {
+            for (String k : lSec.getKeys(false)) {
+                try {
+                    playerLifeExp.put(UUID.fromString(k), Math.max(0, lSec.getInt(k, 0)));
+                } catch (IllegalArgumentException ignored) {}
+            }
+        }
         ConfigurationSection gSec = dataConfig.getConfigurationSection("gateways");
         if (gSec != null) {
             for (String k : gSec.getKeys(false)) {
@@ -249,6 +268,10 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
             for (var se : e.getValue().entrySet()) {
                 dataConfig.set("stats." + e.getKey() + "." + se.getKey().name(), se.getValue());
             }
+        }
+        dataConfig.set("life-exp", null);
+        for (var e : playerLifeExp.entrySet()) {
+            dataConfig.set("life-exp." + e.getKey(), e.getValue());
         }
         dataConfig.set("gateways", null);
         for (var e : overworldGateways.entrySet()) {
@@ -294,10 +317,38 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
         return playerStats.getOrDefault(pid, new EnumMap<>(StatType.class)).getOrDefault(type, 0);
     }
 
+    public int getLifeExp(UUID pid) {
+        return playerLifeExp.getOrDefault(pid, 0);
+    }
+
+    public int getTotalEarnedStatPoints(UUID pid) {
+        int earned = BASE_STAT_POINTS + (getLifeExp(pid) / LIFE_EXP_PER_POINT);
+        return Math.min(MAX_STAT_POINTS, earned);
+    }
+
+    public int getLifeExpProgress(UUID pid) {
+        return getLifeExp(pid) % LIFE_EXP_PER_POINT;
+    }
+
+    public void addLifeExp(Player player, int amount) {
+        if (player == null || amount <= 0) return;
+        UUID pid = player.getUniqueId();
+        int beforePts = getTotalEarnedStatPoints(pid);
+        int nextExp = getLifeExp(pid) + amount;
+        playerLifeExp.put(pid, nextExp);
+        dataDirty = true;
+        int afterPts = getTotalEarnedStatPoints(pid);
+        if (afterPts > beforePts) {
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.7f, 1.4f);
+            player.sendActionBar(Component.text("✦ [생활 숙련도 상승!] 던전 스탯 포인트 +1 획득! (총 " + afterPts + "pt)",
+                    NamedTextColor.GOLD, TextDecoration.BOLD));
+        }
+    }
+
     public int getAvailableStatPoints(UUID pid) {
         int used = 0;
         for (StatType st : StatType.values()) used += getPlayerStat(pid, st);
-        return Math.max(0, TOTAL_STAT_POINTS - used);
+        return Math.max(0, getTotalEarnedStatPoints(pid) - used);
     }
 
     public boolean investStat(UUID pid, StatType type, int amount) {
@@ -418,6 +469,27 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
         if (p.getWorld().getName().equalsIgnoreCase(dungeonWorldName)) {
             sessionManager.handleSealInteractOrBreak(p, event.getBlock().getLocation());
             event.setCancelled(true);
+            return;
+        }
+        // 야생 생활 활동 → 던전 스탯 포인트 자동 누적! (채광 · 농사 · 벌목)
+        Material m = event.getBlock().getType();
+        String n = m.name();
+        if (n.endsWith("_ORE") || m == Material.ANCIENT_DEBRIS) {
+            addLifeExp(p, 3);
+        } else if (m == Material.STONE || m == Material.DEEPSLATE || m == Material.NETHERRACK) {
+            addLifeExp(p, 1);
+        } else if (n.endsWith("_LOG") || n.endsWith("_WOOD")) {
+            addLifeExp(p, 2);
+        } else if (event.getBlock().getBlockData() instanceof Ageable age && age.getAge() >= age.getMaximumAge()) {
+            addLifeExp(p, 3);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onPlayerFish(PlayerFishEvent event) {
+        if (event.getState() == PlayerFishEvent.State.CAUGHT_FISH
+                && !event.getPlayer().getWorld().getName().equalsIgnoreCase(dungeonWorldName)) {
+            addLifeExp(event.getPlayer(), 6);
         }
     }
 
@@ -451,8 +523,9 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
                 return;
             }
         }
-        // 플레이어 평타 피해 기록 + 무력화 누적 + 보스 그로기 배율
+        // 플레이어 평타 피해 기록 + 찰진 평타 연출 + 무력화 누적 (스킬 자체 피해 재귀 차단!)
         if (event.getDamager() instanceof Player attacker && event.getEntity() instanceof LivingEntity victim) {
+            if (skillEngine.isApplyingSkillDamage(attacker.getUniqueId())) return;
             DungeonSessionManager.DungeonInstance inst = sessionManager.getInstance(attacker.getUniqueId());
             if (inst != null) {
                 DungeonSessionManager.ParticipantState ps = inst.participants.get(attacker.getUniqueId());
@@ -461,6 +534,8 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
                     int str = getPlayerStat(attacker.getUniqueId(), StatType.STR);
                     dmg *= (1.0 + str * 0.03);
                     if (ps.midBuff == MidBossBuff.ONSLAUGHT) dmg *= 1.22;
+                    // 찰진 평타 3D 검기 아크 + 3타 피니셔 + 홀로그램 데미지 팝업!
+                    dmg = skillEngine.handleJuicyBasicHit(attacker, victim, dmg, ps.rpgClass, inst);
                     BossRigEngine.ActiveBoss ab = bossRigEngine.getBoss(victim.getUniqueId());
                     if (ab != null) {
                         if (bossRigEngine.isGroggy(ab)) dmg *= 1.25;
@@ -493,6 +568,11 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
             event.getDrops().clear();
             event.setDroppedExp(0);
             sessionManager.onBossDeath(event.getEntity());
+            return;
+        }
+        Player killer = event.getEntity().getKiller();
+        if (killer != null && !killer.getWorld().getName().equalsIgnoreCase(dungeonWorldName)) {
+            addLifeExp(killer, 2);
         }
     }
 
@@ -681,6 +761,17 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
                 p.getInventory().addItem(skillEngine.createElixir(cnt));
                 p.sendMessage(Component.text("[던전관리] 즉시 회복 엘릭서 " + cnt + "개 지급 완료!", NamedTextColor.GREEN));
             }
+            case "포인트지급", "addpts" -> {
+                Player target = (args.length >= 2) ? Bukkit.getPlayer(args[1]) : (sender instanceof Player p ? p : null);
+                int pts = 5;
+                if (args.length >= 3) {
+                    try { pts = Math.max(1, Math.min(35, Integer.parseInt(args[2]))); } catch (NumberFormatException ignored) {}
+                }
+                if (target != null) {
+                    addLifeExp(target, pts * LIFE_EXP_PER_POINT);
+                    sender.sendMessage(Component.text("[던전관리] " + target.getName() + "님에게 스탯 포인트 +" + pts + "pt 지급!", NamedTextColor.GREEN));
+                }
+            }
             case "리로드", "reload" -> {
                 reloadConfig();
                 loadSettings();
@@ -700,7 +791,7 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
             return List.of("소환", "제거");
         }
         if (cmd.equals("dungeonadmin") && args.length == 1) {
-            return List.of("솔로모드", "스킵", "배율", "전체해금", "쿨초기화", "엘릭서지급", "리로드");
+            return List.of("솔로모드", "스킵", "배율", "전체해금", "쿨초기화", "엘릭서지급", "포인트지급", "리로드");
         }
         return List.of();
     }

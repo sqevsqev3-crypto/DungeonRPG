@@ -147,8 +147,8 @@ public final class DungeonUiManager {
         // 상단 바: 난이도 전환(2) · 파티 현황(4) · 직업 미리보기(6)
         inv.setItem(2, icon(diff.icon, plainBold("난이도: " + diff.label, diff.color), List.of(
                 plain("보스 체력 " + diff.hpMult + "x · 공격 " + diff.atkMult + "x", NamedTextColor.GRAY),
-                plain("기본 보상: 뽑기권 " + diff.gachaTickets + "장"
-                        + (diff.mythTicketChance > 0 ? " + 신화권 확률!" : (diff.legTicketChance > 0 ? " + 전설권 확률!" : "")), NamedTextColor.GOLD),
+                plain("골드 보상 " + diff.goldMult + "x · 엘릭서 " + diff.elixirReward + "개 · 뽑기권 " + diff.gachaTickets + "장", NamedTextColor.GOLD),
+                plain(diff.mythTicketChance > 0 ? "★ 신화/전설 각인 랜덤권 드롭!" : (diff.legTicketChance > 0 ? "★ 전설 각인 랜덤권 드롭!" : "클리어 골드 & 기본 성장 보상"), NamedTextColor.AQUA),
                 plain("▶ 클릭하여 난이도 변경", NamedTextColor.YELLOW)
         )));
 
@@ -242,8 +242,14 @@ public final class DungeonUiManager {
         fillRow(inv, 2, Material.BLACK_STAINED_GLASS_PANE);
 
         int remain = plugin.getAvailableStatPoints(player.getUniqueId());
-        inv.setItem(4, icon(Material.NETHER_STAR, plainBold("남은 스탯 포인트: " + remain + " pt", NamedTextColor.GOLD),
-                List.of(plain("던전 내에서만 적용 · 언제든 무료 초기화!", NamedTextColor.GRAY))));
+        int totalPts = plugin.getTotalEarnedStatPoints(player.getUniqueId());
+        int lifeProg = plugin.getLifeExpProgress(player.getUniqueId());
+        inv.setItem(4, icon(Material.NETHER_STAR, plainBold("남은 스탯 포인트: " + remain + " / " + totalPts + " pt", NamedTextColor.GOLD),
+                List.of(
+                        plain("다음 포인트까지 생활 숙련도: " + lifeProg + " / 100 EXP", NamedTextColor.AQUA),
+                        plain("채광 · 농사 · 벌목 · 낚시 · 사냥으로 자동 획득! (최대 40pt)", NamedTextColor.GREEN),
+                        plain("던전 내에서만 적용 · 언제든 무료 초기화!", NamedTextColor.GRAY)
+                )));
 
         int[] statSlots = {10, 12, 14, 16};
         StatType[] types = StatType.values();

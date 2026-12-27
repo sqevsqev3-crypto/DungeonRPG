@@ -18,12 +18,18 @@ import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
+import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.TextDisplay;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.util.Transformation;
+import org.joml.AxisAngle4f;
+import org.joml.Vector3f;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
@@ -99,9 +105,12 @@ public final class DungeonSessionManager {
         public final DungeonWorldBuilder.ArenaLayout layout;
         public final Map<UUID, ParticipantState> participants = new LinkedHashMap<>();
         public final Set<Integer> brokenSeals = new HashSet<>();
+        public final Map<Integer, List<Display>> sealDisplays = new HashMap<>();
+        public final List<Display> decorDisplays = new ArrayList<>();
         public final List<LivingEntity> spawnedMobs = new ArrayList<>();
         public Stage stage = Stage.ZONE1_SEALS;
         public BossRigEngine.ActiveBoss currentBoss = null;
+        public boolean finalBossSummoning = false;
         public final long startedAtMs = System.currentTimeMillis();
 
         public DungeonInstance(int instanceIndex, DungeonTier tier, Difficulty difficulty,
@@ -365,11 +374,11 @@ public final class DungeonSessionManager {
             m.sendMessage(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━", NamedTextColor.DARK_GRAY));
         }
 
-        spawnZone1Guards(inst);
+        spawnZone1GuardsAndSeals(inst);
         activeInstances.add(inst);
     }
 
-    private void spawnZone1Guards(DungeonInstance inst) {
+    private void spawnZone1GuardsAndSeals(DungeonInstance inst) {
         World w = inst.layout.spawnPoint().getWorld();
         if (w == null) return;
         EntityType guardType = switch (inst.tier) {
@@ -383,9 +392,32 @@ public final class DungeonSessionManager {
             case ASTRAL_SANCTUARY -> EntityType.BREEZE;
         };
         double hp = 45.0 * inst.tier.tier * inst.difficulty.hpMult * 0.55;
-        for (Location seal : inst.layout.sealLocations()) {
+        for (int sIdx = 0; sIdx < inst.layout.sealLocations().size(); sIdx++) {
+            Location seal = inst.layout.sealLocations().get(sIdx);
+            int num = sIdx + 1;
+            List<Display> disp = new ArrayList<>();
+            ItemDisplay crystal = w.spawn(seal.clone().add(0, 0.7, 0), ItemDisplay.class, d -> {
+                d.setItemStack(new ItemStack(inst.tier.icon));
+                d.setBrightness(new Display.Brightness(15, 15));
+                d.setBillboard(Display.Billboard.CENTER);
+                d.setTransformation(new Transformation(
+                        new Vector3f(0, 0, 0), new AxisAngle4f(0, 0, 1, 0),
+                        new Vector3f(2.0f, 2.0f, 2.0f), new AxisAngle4f(0, 0, 1, 0)
+                ));
+            });
+            TextDisplay label = w.spawn(seal.clone().add(0, 2.1, 0), TextDisplay.class, td -> {
+                td.text(Component.text("✦ 차원 봉인석 #" + num + " ✦\n", inst.tier.color, TextDecoration.BOLD)
+                        .append(Component.text("주변 수호병 처치 또는 우클릭으로 봉인 파쇄!", NamedTextColor.YELLOW)));
+                td.setBillboard(Display.Billboard.CENTER);
+                td.setSeeThrough(true);
+                td.setBrightness(new Display.Brightness(15, 15));
+            });
+            disp.add(crystal);
+            disp.add(label);
+            inst.sealDisplays.put(sIdx, disp);
+
             for (int i = 0; i < 3; i++) {
-                double ox = (i - 1) * 2.4;
+                double ox = (i - 1) * 2.6;
                 Location sp = seal.clone().add(ox, 0.2, 2.2);
                 LivingEntity mob = (LivingEntity) w.spawnEntity(sp, guardType);
                 mob.customName(Component.text("[" + inst.tier.dungeonName + " 정예 수호병]", inst.tier.color));
@@ -403,18 +435,36 @@ public final class DungeonSessionManager {
 
     public void handleSealInteractOrBreak(Player player, Location blockLoc) {
         DungeonInstance inst = getInstance(player.getUniqueId());
-        if (inst == null || inst.stage != Stage.ZONE1_SEALS) return;
+        if (inst == null) return;
+        if (inst.stage == Stage.ZONE2_BUFF) {
+            if (inst.layout.buffAltarPos().distanceSquared(blockLoc) <= 16.0) {
+                ParticipantState ps = inst.participants.get(player.getUniqueId());
+                if (ps != null && ps.midBuff == null) {
+                    plugin.getUiManager().openMidBuffGui(player);
+                } else {
+                    advanceToZone3FinalBoss(inst);
+                }
+            }
+            return;
+        }
+        if (inst.stage != Stage.ZONE1_SEALS) return;
         for (int i = 0; i < inst.layout.sealLocations().size(); i++) {
             if (inst.brokenSeals.contains(i)) continue;
             Location sl = inst.layout.sealLocations().get(i);
-            if (sl.getWorld().equals(blockLoc.getWorld()) && sl.distanceSquared(blockLoc) <= 9.0) {
+            if (sl.getWorld().equals(blockLoc.getWorld()) && sl.distanceSquared(blockLoc) <= 12.0) {
                 inst.brokenSeals.add(i);
-                sl.getBlock().setType(Material.AIR, false);
-                sl.getWorld().spawnParticle(Particle.END_ROD, sl, 35, 0.8, 1.0, 0.8, 0.12);
+                sl.clone().subtract(0, 1.2, 0).getBlock().setType(Material.AIR, false);
+                List<Display> ds = inst.sealDisplays.remove(i);
+                if (ds != null) {
+                    for (Display d : ds) if (d.isValid()) d.remove();
+                }
+                sl.getWorld().strikeLightningEffect(sl);
+                sl.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, sl, 1, 0.3, 0.3, 0.3, 0.0);
+                sl.getWorld().spawnParticle(Particle.END_ROD, sl, 45, 1.2, 1.2, 1.2, 0.16);
                 for (Player m : inst.onlineParty()) {
                     m.playSound(m.getLocation(), Sound.BLOCK_GLASS_BREAK, 1.0f, 0.8f);
-                    m.sendMessage(Component.text("✦ [봉인석 해제!] ", NamedTextColor.AQUA, TextDecoration.BOLD)
-                            .append(Component.text("(" + inst.brokenSeals.size() + " / 3) " + player.getName() + "님이 봉인석을 파괴했습니다!", NamedTextColor.WHITE)));
+                    m.sendMessage(Component.text("✦ [봉인 파쇄!] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                            .append(Component.text("(" + inst.brokenSeals.size() + " / 3) " + player.getName() + "님이 차원 봉인석을 산산조각냈습니다!", NamedTextColor.WHITE)));
                 }
                 if (inst.brokenSeals.size() >= 3) {
                     advanceToZone2MidBoss(inst);
@@ -443,21 +493,21 @@ public final class DungeonSessionManager {
         if (inst.stage != Stage.ZONE2_MIDBOSS) return;
         inst.stage = Stage.ZONE2_BUFF;
         inst.currentBoss = null;
-        plugin.getWorldBuilder().buildBuffAltar(inst.layout.buffAltarPos(), inst.tier);
+        inst.decorDisplays.addAll(plugin.getWorldBuilder().buildBuffAltar(inst.layout.buffAltarPos(), inst.tier));
         plugin.getWorldBuilder().openBossGate(inst.layout.midGatePos());
         List<Player> party = inst.onlineParty();
         for (Player m : party) {
             m.playSound(m.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.2f);
             m.sendMessage(Component.text("★ [중간보스 격파!] ", NamedTextColor.GREEN, TextDecoration.BOLD)
-                    .append(Component.text("3택1 버프를 선택하고 대성전 관문으로 진입하세요!", NamedTextColor.YELLOW)));
+                    .append(Component.text("3택1 축복을 선택하면 즉시 최종 보스 대성전으로 입장합니다!", NamedTextColor.YELLOW)));
             plugin.getUiManager().openMidBuffGui(m);
         }
-        // 8초 뒤 최종 보스 강림 준비 (또는 스킵)
+        // 12초 내 미선택 시 자동 진입
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (inst.stage == Stage.ZONE2_BUFF) {
+            if (inst.stage == Stage.ZONE2_BUFF && !inst.finalBossSummoning) {
                 advanceToZone3FinalBoss(inst);
             }
-        }, 160L);
+        }, 240L);
     }
 
     public void selectMidBuff(Player player, MidBossBuff buff) {
@@ -471,29 +521,50 @@ public final class DungeonSessionManager {
         player.sendMessage(Component.text("✦ [" + buff.label + "] ", buff.color, TextDecoration.BOLD)
                 .append(Component.text(buff.desc + " 적용 완료!", NamedTextColor.WHITE)));
         player.closeInventory();
+
+        // 파티 전원 선택 완료 시 즉시 최종 보스 대성전으로 진입!
+        boolean allPicked = true;
+        for (ParticipantState s : inst.participants.values()) {
+            if (s.midBuff == null) { allPicked = false; break; }
+        }
+        if (allPicked && inst.stage == Stage.ZONE2_BUFF) {
+            advanceToZone3FinalBoss(inst);
+        }
     }
 
     public void advanceToZone3FinalBoss(DungeonInstance inst) {
-        if (inst.stage == Stage.ZONE3_FINALBOSS || inst.stage == Stage.COMPLETED) return;
+        if (inst.stage == Stage.ZONE3_FINALBOSS || inst.stage == Stage.COMPLETED || inst.finalBossSummoning) return;
+        inst.finalBossSummoning = true;
         inst.stage = Stage.ZONE3_FINALBOSS;
         plugin.getWorldBuilder().openBossGate(inst.layout.midGatePos());
+
+        // 1단계: 모든 파티원을 최종 보스 대성전 입구로 먼저 이동시켜 청크를 100% 로드!
         List<Player> party = inst.onlineParty();
-        double partyScale = 1.0 + Math.max(0, party.size() - 1) * 0.50;
-        inst.currentBoss = plugin.getBossRigEngine().spawnFinalBoss(
-                inst.layout.finalBossCenter(), inst.tier, inst.difficulty,
-                partyScale * plugin.getAdminHpMult(), plugin.getAdminAtkMult(), party
-        );
         for (Player m : party) {
-            if (m.getLocation().distanceSquared(inst.layout.finalBossCenter()) > 2200) {
-                m.teleport(inst.layout.finalArenaEntry());
-            }
-            m.playSound(m.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 1.0f, 0.8f);
-            m.showTitle(Title.title(
-                    Component.text("☠ " + inst.tier.bossName, inst.tier.color, TextDecoration.BOLD),
-                    Component.text(inst.tier.subtitle, NamedTextColor.GOLD),
-                    Title.Times.times(Duration.ofMillis(500), Duration.ofSeconds(3), Duration.ofMillis(800))
-            ));
+            m.teleport(inst.layout.finalArenaEntry());
+            m.playSound(m.getLocation(), Sound.ENTITY_WITHER_SPAWN, 0.8f, 0.9f);
+            m.sendMessage(Component.text("☠ [3구역: 최종 보스 대성전] 잠시 후 최종 보스가 눈앞에 강림합니다!", NamedTextColor.RED, TextDecoration.BOLD));
         }
+
+        // 2단계: 12틱(0.6초) 뒤 청크/클라이언트 로드 완료 후 눈앞에 웅장하게 최종 보스 강림!
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (inst.stage != Stage.ZONE3_FINALBOSS) return;
+            List<Player> liveParty = inst.onlineParty();
+            if (liveParty.isEmpty()) return;
+            double partyScale = 1.0 + Math.max(0, liveParty.size() - 1) * 0.50;
+            inst.currentBoss = plugin.getBossRigEngine().spawnFinalBoss(
+                    inst.layout.finalBossCenter(), inst.tier, inst.difficulty,
+                    partyScale * plugin.getAdminHpMult(), plugin.getAdminAtkMult(), liveParty
+            );
+            for (Player m : liveParty) {
+                m.playSound(m.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 1.0f, 0.8f);
+                m.showTitle(Title.title(
+                        Component.text("☠ " + inst.tier.bossName, inst.tier.color, TextDecoration.BOLD),
+                        Component.text(inst.tier.subtitle, NamedTextColor.GOLD),
+                        Title.Times.times(Duration.ofMillis(400), Duration.ofSeconds(3), Duration.ofMillis(800))
+                ));
+            }
+        }, 12L);
     }
 
     public void onBossDeath(LivingEntity entity) {
@@ -559,8 +630,11 @@ public final class DungeonSessionManager {
         long gold = Math.round(tier.baseGoldReward * diff.goldMult);
         plugin.getForgeBridge().depositGold(player, gold);
         plugin.getForgeBridge().giveGachaTicket(player, diff.gachaTickets);
+        Map<Integer, ItemStack> elxLeft = player.getInventory().addItem(plugin.getSkillEngine().createElixir(diff.elixirReward));
+        for (ItemStack d : elxLeft.values()) player.getWorld().dropItemNaturally(player.getLocation(), d);
 
         List<String> bonusDrops = new ArrayList<>();
+        bonusDrops.add("엘릭서 " + diff.elixirReward + "개");
         ThreadLocalRandom rng = ThreadLocalRandom.current();
         double highTierBoost = 1.0 + (tier.tier - 1) * 0.12;
 
@@ -572,13 +646,13 @@ public final class DungeonSessionManager {
             plugin.getForgeBridge().giveMythicTicket(player, 1);
             bonusDrops.add("★신화 각인 랜덤권 1장★");
         }
-        if (diff.fragmentChance > 0 && rng.nextDouble() < Math.min(1.0, diff.fragmentChance * highTierBoost)) {
+        if (diff.protectChance > 0 && rng.nextDouble() < Math.min(1.0, diff.protectChance * highTierBoost)) {
             plugin.getForgeBridge().giveProtectTicket(player, 1);
             bonusDrops.add("하락 방지권 1장");
         }
         player.sendMessage(Component.text("[클리어 보상] ", NamedTextColor.GREEN, TextDecoration.BOLD)
-                .append(Component.text(String.format("%,d원 + 각인 뽑기권 %d장", gold, diff.gachaTickets)
-                        + (bonusDrops.isEmpty() ? "" : " + " + String.join(", ", bonusDrops)), NamedTextColor.GOLD)));
+                .append(Component.text(String.format("%,d원 + 뽑기권 %d장 + ", gold, diff.gachaTickets)
+                        + String.join(", ", bonusDrops), NamedTextColor.GOLD)));
     }
 
     public void skipCurrentStage(Player admin) {
@@ -590,6 +664,10 @@ public final class DungeonSessionManager {
         switch (inst.stage) {
             case ZONE1_SEALS -> {
                 inst.brokenSeals.addAll(List.of(0, 1, 2));
+                for (List<Display> ds : inst.sealDisplays.values()) {
+                    for (Display d : ds) if (d.isValid()) d.remove();
+                }
+                inst.sealDisplays.clear();
                 advanceToZone2MidBoss(inst);
                 admin.teleport(inst.layout.midBossCenter().clone().add(0, 0, -10));
             }
@@ -601,7 +679,6 @@ public final class DungeonSessionManager {
             }
             case ZONE2_BUFF -> {
                 advanceToZone3FinalBoss(inst);
-                admin.teleport(inst.layout.finalArenaEntry());
             }
             case ZONE3_FINALBOSS -> {
                 if (inst.currentBoss != null) {
@@ -611,7 +688,38 @@ public final class DungeonSessionManager {
             }
             default -> {}
         }
-        admin.sendMessage(Component.text("[던전관리] 현재 구역을 스킵했습니다! (현재: " + inst.stage + ")", NamedTextColor.AQUA));
+        admin.sendMessage(Component.text("[던전관리] 구역 이동 완료! (현재 단계: " + inst.stage + ")", NamedTextColor.AQUA));
+    }
+
+    public void tickAmbientEffects() {
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+        for (DungeonInstance inst : activeInstances) {
+            Particle p = switch (inst.tier) {
+                case ANCIENT_GROVE -> Particle.SPORE_BLOSSOM_AIR;
+                case SUNLIT_TOMB -> Particle.FALLING_DUST;
+                case ABYSSAL_SANCTUM -> Particle.NAUTILUS;
+                case FROSTPEAK_CITADEL -> Particle.SNOWFLAKE;
+                case SOUL_CATACOMB -> Particle.SOUL_FIRE_FLAME;
+                case DIVINITY_GATE -> Particle.FLAME;
+                case PHANTOM_CITADEL -> Particle.PORTAL;
+                case ASTRAL_SANCTUARY -> Particle.END_ROD;
+            };
+            for (Player m : inst.onlineParty()) {
+                Location l = m.getLocation();
+                if (p == Particle.FALLING_DUST) {
+                    m.spawnParticle(Particle.END_ROD, l.clone().add(rng.nextDouble(-10, 10), rng.nextDouble(1, 7), rng.nextDouble(-10, 10)), 2, 0.5, 0.5, 0.5, 0.01);
+                } else {
+                    m.spawnParticle(p, l.clone().add(0, 3.5, 0), 14, 11.0, 4.0, 11.0, 0.02);
+                }
+            }
+            // 살아있는 봉인석 회전 레이저 파티클 표시
+            if (inst.stage == Stage.ZONE1_SEALS) {
+                for (int idx : inst.sealDisplays.keySet()) {
+                    Location sl = inst.layout.sealLocations().get(idx);
+                    sl.getWorld().spawnParticle(Particle.END_ROD, sl.clone().add(0, 0.5, 0), 4, 0.5, 0.6, 0.5, 0.02);
+                }
+            }
+        }
     }
 
     public void exitPlayerFromDungeon(Player player, boolean restoreInv) {
@@ -643,6 +751,14 @@ public final class DungeonSessionManager {
             if (m != null && m.isValid()) m.remove();
         }
         inst.spawnedMobs.clear();
+        for (List<Display> ds : inst.sealDisplays.values()) {
+            for (Display d : ds) if (d != null && d.isValid()) d.remove();
+        }
+        inst.sealDisplays.clear();
+        for (Display d : inst.decorDisplays) {
+            if (d != null && d.isValid()) d.remove();
+        }
+        inst.decorDisplays.clear();
         for (UUID pid : new ArrayList<>(inst.participants.keySet())) {
             Player p = Bukkit.getPlayer(pid);
             if (p != null && p.isOnline()) {
