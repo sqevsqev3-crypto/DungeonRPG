@@ -27,3 +27,46 @@ npc:
   skin-name: ""
   skin-texture: ""
   skin-signature: ""
+
+# =====================================================================
+# BetterModel / ModelEngine (.bbmodel) 3D 애니메이션 보스 연동 설정
+# plugins/BetterModel/models/ 에 .bbmodel 파일을 넣고 아래에 이름만 입력!
+# 비워두면 기본 내장 커스텀 마네킹 + 3D 복셀 모델로 자동 동작합니다.
+# (인게임 명령어: /던전관리 모델목록, /던전관리 모델설정 <1~8> <모델명>)
+# =====================================================================
+bettermodel:
+  boss-models:
+    tier1: ""
+    tier2: ""
+    tier3: ""
+    tier4: ""
+    tier5: ""
+    tier6: ""
+    tier7: ""
+    tier8: ""
+  mid-boss-models:
+    tier1: ""
+    tier2: ""
+    tier3: ""
+    tier4: ""
+    tier5: ""
+    tier6: ""
+    tier7: ""
+    tier8: ""
+
+# =====================================================================
+# WorldEdit / FAWE (.schem) 웅장한 던전 대성전 맵 연동 설정
+# plugins/DungeonRPG/schematics/ 폴더에 tier5.schem 등을 넣고 파일명 지정!
+# 비워두거나 파일이 없으면 내장 프로시저럴 대성전으로 자동 생성됩니다.
+# (인게임 명령어: /던전관리 스키매틱목록, /던전관리 스키매틱설정 <1~8> <파일명>)
+# =====================================================================
+schematics:
+  arenas:
+    tier1: { file: "tier1.schem", spawn: [0, 2, -22], midboss: [0, 2, -6], finalboss: [0, 2, 16] }
+    tier2: { file: "tier2.schem", spawn: [0, 2, -22], midboss: [0, 2, -6], finalboss: [0, 2, 16] }
+    tier3: { file: "tier3.schem", spawn: [0, 2, -22], midboss: [0, 2, -6], finalboss: [0, 2, 16] }
+    tier4: { file: "tier4.schem", spawn: [0, 2, -22], midboss: [0, 2, -6], finalboss: [0, 2, 16] }
+    tier5: { file: "tier5.schem", spawn: [0, 2, -26], midboss: [0, 2, -8], finalboss: [0, 2, 18] }
+    tier6: { file: "tier6.schem", spawn: [0, 2, -26], midboss: [0, 2, -8], finalboss: [0, 2, 18] }
+    tier7: { file: "tier7.schem", spawn: [0, 2, -26], midboss: [0, 2, -8], finalboss: [0, 2, 18] }
+    tier8: { file: "tier8.schem", spawn: [0, 2, -28], midboss: [0, 2, -8], finalboss: [0, 2, 20] }

@@ -75,6 +75,8 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
     private DungeonSessionManager sessionManager;
     private DungeonUiManager uiManager;
     private CustomForgeBridge forgeBridge;
+    private BetterModelBridge betterModelBridge;
+    private SchematicArenaBridge schematicBridge;
 
     private String dungeonWorldName = "dungeon_world";
     private int minPartySize = 2;
@@ -114,6 +116,10 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
 
         forgeBridge = new CustomForgeBridge();
         forgeBridge.hookVault();
+        betterModelBridge = new BetterModelBridge(this);
+        betterModelBridge.detectEngine();
+        schematicBridge = new SchematicArenaBridge(this);
+        schematicBridge.init();
         worldBuilder = new DungeonWorldBuilder(this);
         bossRigEngine = new BossRigEngine(this);
         skillEngine = new ClassSkillEngine(this);
@@ -159,6 +165,7 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
         if (saveTask != null) saveTask.cancel();
         if (sessionManager != null) sessionManager.cleanupAll();
         if (bossRigEngine != null) bossRigEngine.cleanupAll();
+        if (betterModelBridge != null) betterModelBridge.cleanupAll();
         saveDataNow();
     }
 
@@ -812,10 +819,82 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
                     sender.sendMessage(Component.text("[던전관리] " + target.getName() + "님에게 스탯 포인트 +" + pts + "pt 지급!", NamedTextColor.GREEN));
                 }
             }
+            case "모델목록", "models" -> {
+                sender.sendMessage(Component.text("[BetterModel 연동 상태] " + betterModelBridge.getEngineType(), NamedTextColor.AQUA));
+                List<String> loaded = betterModelBridge.listLoadedModels();
+                if (loaded.isEmpty()) {
+                    sender.sendMessage(Component.text("로드된 .bbmodel이 없습니다. plugins/BetterModel/models/ 에 .bbmodel을 넣고 /bm reload 하세요!", NamedTextColor.YELLOW));
+                } else {
+                    sender.sendMessage(Component.text("로드된 모델 (" + loaded.size() + "종): " + String.join(", ", loaded), NamedTextColor.GREEN));
+                }
+            }
+            case "모델설정", "setmodel" -> {
+                if (args.length < 3) {
+                    sender.sendMessage(Component.text("사용법: /던전관리 모델설정 <1~8> <모델명|초기화>", NamedTextColor.YELLOW));
+                    return;
+                }
+                DungeonTier t = DungeonTier.fromId(args[1]);
+                if (t == null) { sender.sendMessage(Component.text("티어는 1~8 숫자로 입력해 주세요!", NamedTextColor.RED)); return; }
+                String val = (args[2].equals("초기화") || args[2].equalsIgnoreCase("none")) ? "" : args[2];
+                getConfig().set("bettermodel.boss-models.tier" + t.tier, val);
+                saveConfig();
+                sender.sendMessage(Component.text("[던전관리] T" + t.tier + " (" + t.bossName + ") 보스 모델 → "
+                        + (val.isEmpty() ? "기본 내장 모델" : val) + " 저장 완료!", NamedTextColor.GREEN));
+            }
+            case "모델테스트", "testmodel" -> {
+                if (!(sender instanceof Player p) || args.length < 2) {
+                    sender.sendMessage(Component.text("사용법: /던전관리 모델테스트 <모델명>", NamedTextColor.YELLOW));
+                    return;
+                }
+                if (!betterModelBridge.isAvailable()) {
+                    p.sendMessage(Component.text("[오류] BetterModel 플러그인이 서버에 설치되어 있지 않습니다!", NamedTextColor.RED));
+                    return;
+                }
+                Location spawnLoc = p.getLocation().add(p.getLocation().getDirection().setY(0).normalize().multiply(4.0));
+                LivingEntity dummy = (LivingEntity) p.getWorld().spawnEntity(spawnLoc, org.bukkit.entity.EntityType.HUSK);
+                dummy.setAI(false);
+                dummy.setSilent(true);
+                dummy.setInvisible(true);
+                if (betterModelBridge.attachModel(dummy, args[1])) {
+                    p.sendMessage(Component.text("✦ [" + args[1] + "] 3D 모델 테스트 소환! (15초 뒤 자동 제거)", NamedTextColor.GREEN));
+                    Bukkit.getScheduler().runTaskLater(this, () -> {
+                        betterModelBridge.detachModel(dummy.getUniqueId());
+                        if (dummy.isValid()) dummy.remove();
+                    }, 300L);
+                } else {
+                    dummy.remove();
+                    p.sendMessage(Component.text("[오류] '" + args[1] + "' 모델을 찾지 못했습니다! (/던전관리 모델목록 확인)", NamedTextColor.RED));
+                }
+            }
+            case "스키매틱목록", "schematics" -> {
+                sender.sendMessage(Component.text("[WorldEdit/FAWE 연동] " + (schematicBridge.isAvailable() ? "활성화됨 (ON)" : "미설치 (OFF)"),
+                        schematicBridge.isAvailable() ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+                List<String> list = schematicBridge.listSchematics();
+                if (list.isEmpty()) {
+                    sender.sendMessage(Component.text("plugins/DungeonRPG/schematics/ 에 .schem 파일이 없습니다.", NamedTextColor.GRAY));
+                } else {
+                    sender.sendMessage(Component.text("인식된 .schem 맵 (" + list.size() + "개): " + String.join(", ", list), NamedTextColor.AQUA));
+                }
+            }
+            case "스키매틱설정", "setschem" -> {
+                if (args.length < 3) {
+                    sender.sendMessage(Component.text("사용법: /던전관리 스키매틱설정 <1~8> <파일명.schem|초기화>", NamedTextColor.YELLOW));
+                    return;
+                }
+                DungeonTier t = DungeonTier.fromId(args[1]);
+                if (t == null) { sender.sendMessage(Component.text("티어는 1~8 숫자로 입력해 주세요!", NamedTextColor.RED)); return; }
+                String val = (args[2].equals("초기화") || args[2].equalsIgnoreCase("none")) ? "" : args[2];
+                getConfig().set("schematics.arenas.tier" + t.tier + ".file", val);
+                saveConfig();
+                sender.sendMessage(Component.text("[던전관리] T" + t.tier + " 던전 맵 스키매틱 → "
+                        + (val.isEmpty() ? "기본 내장 맵" : val) + " 저장 완료!", NamedTextColor.GREEN));
+            }
             case "리로드", "reload" -> {
                 reloadConfig();
                 loadSettings();
-                sender.sendMessage(Component.text("[던전관리] DungeonRPG config.yml 리로드 완료!", NamedTextColor.GREEN));
+                betterModelBridge.detectEngine();
+                schematicBridge.init();
+                sender.sendMessage(Component.text("[던전관리] DungeonRPG config.yml & 모델/스키매틱 브리지 리로드 완료!", NamedTextColor.GREEN));
             }
             default -> sender.sendMessage(Component.text("사용법: /던전관리 <솔로모드|스킵|배율|전체해금|쿨초기화|엘릭서지급|리로드>", NamedTextColor.RED));
         }
@@ -831,7 +910,8 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
             return List.of("소환", "제거");
         }
         if (cmd.equals("dungeonadmin") && args.length == 1) {
-            return List.of("솔로모드", "스킵", "배율", "전체해금", "쿨초기화", "엘릭서지급", "포인트지급", "리로드");
+            return List.of("솔로모드", "스킵", "배율", "전체해금", "쿨초기화", "엘릭서지급", "포인트지급",
+                    "모델목록", "모델설정", "모델테스트", "스키매틱목록", "스키매틱설정", "리로드");
         }
         return List.of();
     }
@@ -843,6 +923,25 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
     public DungeonSessionManager getSessionManager() { return sessionManager; }
     public DungeonUiManager getUiManager() { return uiManager; }
     public CustomForgeBridge getForgeBridge() { return forgeBridge; }
+    public BetterModelBridge getBetterModelBridge() { return betterModelBridge; }
+    public SchematicArenaBridge getSchematicBridge() { return schematicBridge; }
+
+    public String getConfiguredBossModel(DungeonTier tier, boolean finalBoss) {
+        String path = (finalBoss ? "bettermodel.boss-models.tier" : "bettermodel.mid-boss-models.tier") + tier.tier;
+        return getConfig().getString(path, "");
+    }
+
+    public File getSchematicFileForTier(DungeonTier tier) {
+        String fileName = getConfig().getString("schematics.arenas.tier" + tier.tier + ".file", "");
+        if (fileName == null || fileName.isBlank()) return null;
+        return schematicBridge.getSchematicFile(fileName);
+    }
+
+    public double[] getSchematicOffset(DungeonTier tier, String key, double[] def) {
+        List<Double> list = getConfig().getDoubleList("schematics.arenas.tier" + tier.tier + "." + key);
+        if (list.size() >= 3) return new double[]{list.get(0), list.get(1), list.get(2)};
+        return def;
+    }
     public String getDungeonWorldName() { return dungeonWorldName; }
     public int getMinPartySize() { return minPartySize; }
     public int getMaxPartySize() { return maxPartySize; }

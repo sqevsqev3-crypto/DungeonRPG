@@ -163,7 +163,14 @@ public final class BossRigEngine {
             stagBar.addPlayer(p);
         }
         ActiveBoss ab = new ActiveBoss(le, tier, diff, false, hpBar, stagBar, tier.baseStaggerMax * 0.6);
-        attachMidBossRigParts(ab);
+        String extMidModel = plugin.getConfiguredBossModel(tier, false);
+        boolean attachedExt = extMidModel != null && !extMidModel.isBlank()
+                && plugin.getBetterModelBridge().attachModel(le, extMidModel);
+        if (attachedExt) {
+            le.setInvisible(true);
+        } else {
+            attachMidBossRigParts(ab);
+        }
         activeBosses.put(le.getUniqueId(), ab);
         return ab;
     }
@@ -216,7 +223,14 @@ public final class BossRigEngine {
         }
 
         ActiveBoss ab = new ActiveBoss(le, tier, diff, true, hpBar, stagBar, tier.baseStaggerMax * diff.hpMult * 0.75);
-        attachFinalBossVisualRig(ab, scale);
+        String extModel = plugin.getConfiguredBossModel(tier, true);
+        boolean attachedExt = extModel != null && !extModel.isBlank()
+                && plugin.getBetterModelBridge().attachModel(le, extModel);
+        if (!attachedExt) {
+            attachFinalBossVisualRig(ab, scale);
+        } else {
+            le.setCustomNameVisible(true);
+        }
         activeBosses.put(le.getUniqueId(), ab);
         return ab;
     }
@@ -569,6 +583,7 @@ public final class BossRigEngine {
     private void executeBossPattern(ActiveBoss ab, List<Player> party, long now) {
         LivingEntity boss = ab.entity;
         World w = boss.getWorld();
+        plugin.getBetterModelBridge().playAnimation(boss.getUniqueId(), "skill", "cast", "attack", "slash", "roar");
         Player target = party.get(ThreadLocalRandom.current().nextInt(party.size()));
         int roll = ThreadLocalRandom.current().nextInt(3);
 
@@ -709,6 +724,7 @@ public final class BossRigEngine {
     }
 
     private void triggerPhase2Awakening(ActiveBoss ab, List<Player> party) {
+        plugin.getBetterModelBridge().playAnimation(ab.entity.getUniqueId(), "roar", "phase2", "skill", "cast");
         Location loc = ab.entity.getLocation();
         loc.getWorld().strikeLightningEffect(loc);
         loc.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, loc.clone().add(0, 2.5, 0), 75, 2.5, 2.0, 2.5, 0.25);
@@ -749,6 +765,7 @@ public final class BossRigEngine {
         if (canCounter && now < ab.counterWindowUntilMs) {
             ab.counterWindowUntilMs = 0L;
             ab.groggyUntilMs = now + 4_000L;
+            plugin.getBetterModelBridge().playAnimation(ab.entity.getUniqueId(), "stun", "groggy", "hit");
             ab.entity.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, ab.entity.getLocation().add(0, 2.0, 0), 45, 1.2, 1.2, 1.2, 0.2);
             for (Player p : party) p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
             broadcastParty(party, Component.text("⚡ [카운터 성공!!] ", NamedTextColor.AQUA, TextDecoration.BOLD)
@@ -760,6 +777,7 @@ public final class BossRigEngine {
             if (ab.stagger >= ab.staggerMax) {
                 ab.stagger = 0.0;
                 ab.groggyUntilMs = now + 5_000L;
+                plugin.getBetterModelBridge().playAnimation(ab.entity.getUniqueId(), "stun", "groggy", "hit");
                 ab.entity.getWorld().spawnParticle(Particle.EXPLOSION, ab.entity.getLocation().add(0, 2.0, 0), 3, 1.0, 0.8, 1.0, 0.05);
                 for (Player p : party) p.playSound(p.getLocation(), Sound.ENTITY_IRON_GOLEM_DEATH, 0.9f, 0.7f);
                 broadcastParty(party, Component.text("💥 [무력화 성공!!] ", NamedTextColor.GOLD, TextDecoration.BOLD)
@@ -833,6 +851,8 @@ public final class BossRigEngine {
     public void cleanupBoss(UUID bossId) {
         ActiveBoss ab = activeBosses.remove(bossId);
         if (ab == null) return;
+        plugin.getBetterModelBridge().playAnimation(bossId, "death", "die");
+        plugin.getBetterModelBridge().detachModel(bossId);
         ab.hpBar.removeAll();
         ab.staggerBar.removeAll();
         if (ab.puppet != null && ab.puppet.isValid()) {

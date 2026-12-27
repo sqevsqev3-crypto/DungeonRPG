@@ -88,6 +88,29 @@ public final class DungeonWorldBuilder {
         int baseY = 64;
         int baseZ = 0;
 
+        // 0순위: plugins/DungeonRPG/schematics/tierX.schem 고퀄리티 건축 스키매틱 맵이 있으면 자동 소환!
+        java.io.File schemFile = plugin.getSchematicFileForTier(tier);
+        if (schemFile != null && plugin.getSchematicBridge().isAvailable()) {
+            Location pasteOrigin = new Location(w, baseX, baseY, baseZ);
+            if (plugin.getSchematicBridge().pasteSchematic(schemFile, pasteOrigin)) {
+                double[] spOff = plugin.getSchematicOffset(tier, "spawn", new double[]{0, 2, -26});
+                double[] midOff = plugin.getSchematicOffset(tier, "midboss", new double[]{0, 2, -6});
+                double[] bossOff = plugin.getSchematicOffset(tier, "finalboss", new double[]{0, 2, 18});
+
+                Location spawn = new Location(w, baseX + spOff[0] + 0.5, baseY + spOff[1], baseZ + spOff[2] + 0.5, 0f, 0f);
+                Location midBoss = new Location(w, baseX + midOff[0] + 0.5, baseY + midOff[1], baseZ + midOff[2] + 0.5, 180f, 0f);
+                Location finalBoss = new Location(w, baseX + bossOff[0] + 0.5, baseY + bossOff[1], baseZ + bossOff[2] + 0.5, 180f, 0f);
+                Location buffAltar = midBoss.clone().add(0, 0, 6);
+                Location midGate = midBoss.clone().add(0, 0, 10);
+                List<Location> seals = List.of(
+                        spawn.clone().add(-6, 1.5, 8),
+                        spawn.clone().add(0, 1.5, 11),
+                        spawn.clone().add(6, 1.5, 8)
+                );
+                return new ArenaLayout(spawn, seals, midBoss, midGate, buffAltar, finalBoss, spawn.clone(), 36);
+            }
+        }
+
         Palette pal = paletteFor(tier);
         boolean openSky = tier.tier >= 6;
 
