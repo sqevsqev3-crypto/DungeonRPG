@@ -376,6 +376,7 @@ public final class DungeonSessionManager {
             m.sendMessage(Component.text("[1구역: 모험 회랑] ", NamedTextColor.GOLD, TextDecoration.BOLD)
                     .append(Component.text("회랑의 봉인석 3개를 파괴하고 중간보스 돔으로 진입하세요!", NamedTextColor.WHITE)));
             m.sendMessage(Component.text("조작: 핫바 2~5번(스킬 자동 발동 후 1번 복귀) · 9번(즉시 회복 엘릭서)", NamedTextColor.AQUA));
+            m.sendMessage(Component.text("퇴장: 언제든 /던전 퇴장 으로 마을 복귀 가능!", NamedTextColor.GRAY));
             m.sendMessage(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━", NamedTextColor.DARK_GRAY));
         }
 
@@ -441,6 +442,13 @@ public final class DungeonSessionManager {
     public void handleSealInteractOrBreak(Player player, Location blockLoc) {
         DungeonInstance inst = getInstance(player.getUniqueId());
         if (inst == null) return;
+        if (inst.stage == Stage.COMPLETED) {
+            if (inst.layout.finalBossCenter().distanceSquared(blockLoc) <= 25.0) {
+                exitPlayerFromDungeon(player, true);
+                player.sendMessage(Component.text("[던전] 퇴장 포탈을 통해 마을로 복귀했습니다!", NamedTextColor.GREEN));
+            }
+            return;
+        }
         if (inst.stage == Stage.ZONE2_BUFF) {
             if (inst.layout.buffAltarPos().distanceSquared(blockLoc) <= 16.0) {
                 ParticipantState ps = inst.participants.get(player.getUniqueId());
@@ -627,11 +635,23 @@ public final class DungeonSessionManager {
             plugin.unlockDungeon(p.getUniqueId(), inst.tier);
         }
 
-        // 5초 후 마을(오버월드) 자동 복귀 + 즉시 퇴장 안내!
+        // 클리어 퇴장 포탈 제단 생성 (우클릭 또는 8초 후 자동 복귀!)
+        Location exitLoc = inst.layout.finalBossCenter().clone();
+        exitLoc.getBlock().setType(Material.BEACON, false);
+        TextDisplay exitHolo = exitLoc.getWorld().spawn(exitLoc.clone().add(0, 2.2, 0), TextDisplay.class, td -> {
+            td.text(Component.text("★ 던전 토벌 완료! ★\n", NamedTextColor.GOLD, TextDecoration.BOLD)
+                    .append(Component.text("8초 뒤 자동 복귀 · 즉시 나가기: /던전 퇴장", NamedTextColor.GREEN)));
+            td.setBillboard(Display.Billboard.CENTER);
+            td.setSeeThrough(true);
+            td.setBrightness(new Display.Brightness(15, 15));
+        });
+        inst.decorDisplays.add(exitHolo);
+
+        // 8초 후 마을(오버월드) 자동 복귀 + 즉시 퇴장 안내!
         for (Player p : party) {
-            p.sendMessage(Component.text("✦ 5초 뒤 자동으로 마을로 복귀합니다! (즉시 복귀: /던전 퇴장)", NamedTextColor.GREEN));
+            p.sendMessage(Component.text("✦ 8초 뒤 자동으로 마을로 복귀합니다! (즉시 복귀: /던전 퇴장)", NamedTextColor.GREEN, TextDecoration.BOLD));
         }
-        Bukkit.getScheduler().runTaskLater(plugin, () -> finishAndCleanupInstance(inst), 100L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> finishAndCleanupInstance(inst), 160L);
     }
 
     public Location getSafeOverworldSpawn() {

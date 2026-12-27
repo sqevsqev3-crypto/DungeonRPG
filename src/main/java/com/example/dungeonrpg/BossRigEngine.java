@@ -2,6 +2,8 @@ package com.example.dungeonrpg;
 
 import com.example.dungeonrpg.DungeonEnums.Difficulty;
 import com.example.dungeonrpg.DungeonEnums.DungeonTier;
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -18,13 +20,12 @@ import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.boss.BarColor;
 import org.bukkit.boss.BarStyle;
 import org.bukkit.boss.BossBar;
-import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.Monster;
+import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
@@ -32,6 +33,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.profile.PlayerTextures;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
 import org.joml.AxisAngle4f;
@@ -45,12 +47,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 사진 4종 모티브 다관절 3D 보스 리그(ItemDisplay + BlockDisplay) & 레이드 기믹 엔진.
- * - T5 스켈레톤 콜로서스: 4.5x 영혼대검 + 왼손 3.0x 영혼구체 + 뼈 갑주
- * - T6 약속된 패왕 라단: 양손 4.2x 흑금 곡선 쌍대검 + 황금 뿔 투구 + 신성 광채
- * - T7 몽환 여제 아브렐슈드: 3.2x 보랏빛 4갈래 뿔 왕관 + 공전하는 초승달 지팡이 2자루
- * - T8 성좌의 창세 천룡: 5.0x 별빛 천룡 두상 + 8마디 파동 유영 별빛 비늘 몸통
- * - 로아/메이플식 가시성 기믹: 적색 경고 장판, 청색 카운터, 무력화 게이지, 4인 쉐어, 동결 구출, 2페이즈 각성
+ * BossRigEngine v2.0 — 7대 커스텀 스킨 Mannequin 보스 + 9종 360도 진짜 3D 큐보이드 복셀 모델!
+ * - 회색 주민 코 소환사 / 화살 튕기는 Breeze 완전 삭제!
+ * - 모든 최종 보스는 투사체(활/쇠뇌/삼지창) + 근접 공격 모두 100% 피격되는 전용 히트박스 사용!
+ * - 화면 상단 보스 체력바 + 무력화 바 상시 동기화 보장!
  */
 public final class BossRigEngine {
 
@@ -61,6 +61,7 @@ public final class BossRigEngine {
         public final boolean finalBoss;
         public final BossBar hpBar;
         public final BossBar staggerBar;
+        public Mannequin puppet = null;
         public final List<Display> rigParts = new ArrayList<>();
         public final List<Location> dragonTrail = new ArrayList<>();
         public double stagger = 0.0;
@@ -91,11 +92,13 @@ public final class BossRigEngine {
 
     private final DungeonRPGPlugin plugin;
     private final NamespacedKey bossTierKey;
+    private final NamespacedKey bossPuppetKey;
     private final Map<UUID, ActiveBoss> activeBosses = new ConcurrentHashMap<>();
 
     public BossRigEngine(DungeonRPGPlugin plugin) {
         this.plugin = plugin;
         this.bossTierKey = new NamespacedKey("dungeonrpg", "boss_tier");
+        this.bossPuppetKey = new NamespacedKey(plugin, "boss_visual_puppet");
     }
 
     public ActiveBoss getBoss(UUID entityId) {
@@ -106,20 +109,35 @@ public final class BossRigEngine {
         return e != null && activeBosses.containsKey(e.getUniqueId());
     }
 
+    public boolean isBossPuppet(Entity e) {
+        return e != null && e.getPersistentDataContainer().has(bossPuppetKey, PersistentDataType.BYTE);
+    }
+
+    public ActiveBoss findBossByPuppet(Entity puppet) {
+        if (puppet == null) return null;
+        for (ActiveBoss ab : activeBosses.values()) {
+            if (ab.puppet != null && ab.puppet.getUniqueId().equals(puppet.getUniqueId())) {
+                return ab;
+            }
+        }
+        return null;
+    }
+
     public ActiveBoss spawnMidBoss(Location loc, DungeonTier tier, Difficulty diff,
                                    double hpScale, double atkScale, List<Player> party) {
         World w = loc.getWorld();
         if (w == null) return null;
         loc.getChunk().load();
+
+        // 투사체 반사가 없는 정직한 히트박스 몹 사용 (Breeze/Evoker 제외!)
         EntityType type = switch (tier) {
             case ANCIENT_GROVE -> EntityType.BOGGED;
             case SUNLIT_TOMB -> EntityType.HUSK;
             case ABYSSAL_SANCTUM -> EntityType.DROWNED;
             case FROSTPEAK_CITADEL -> EntityType.STRAY;
-            case SOUL_CATACOMB -> EntityType.WITHER_SKELETON;
+            case SOUL_CATACOMB, PHANTOM_CITADEL -> EntityType.WITHER_SKELETON;
             case DIVINITY_GATE -> EntityType.PIGLIN_BRUTE;
-            case PHANTOM_CITADEL -> EntityType.WITHER_SKELETON;
-            case ASTRAL_SANCTUARY -> EntityType.BREEZE;
+            case ASTRAL_SANCTUARY -> EntityType.SKELETON;
         };
         String midTitle = switch (tier) {
             case ANCIENT_GROVE -> "고대목 감시자";
@@ -132,12 +150,14 @@ public final class BossRigEngine {
             case ASTRAL_SANCTUARY -> "성좌 수호천사";
         };
         LivingEntity le = (LivingEntity) w.spawnEntity(loc, type);
-        double maxHp = tier.baseBossHp * 0.42 * diff.hpMult * hpScale;
+        double maxHp = tier.baseBossHp * 0.45 * diff.hpMult * hpScale;
         double atk = tier.baseBossAtk * 0.72 * diff.atkMult * atkScale;
-        configureBossEntity(le, "중간보스 · " + midTitle, maxHp, atk, 1.65, false, tier);
+        configureBossEntity(le, "중간보스 · " + midTitle, maxHp, atk, 1.7, false, tier);
 
         BossBar hpBar = Bukkit.createBossBar("⚔ [중간보스] " + midTitle, BarColor.YELLOW, BarStyle.SEGMENTED_10);
-        BossBar stagBar = Bukkit.createBossBar("무력화 게이지", BarColor.WHITE, BarStyle.SEGMENTED_6);
+        BossBar stagBar = Bukkit.createBossBar("◆ 무력화 게이지", BarColor.WHITE, BarStyle.SEGMENTED_6);
+        hpBar.setVisible(true);
+        stagBar.setVisible(true);
         for (Player p : party) {
             hpBar.addPlayer(p);
             stagBar.addPlayer(p);
@@ -146,6 +166,89 @@ public final class BossRigEngine {
         attachMidBossRigParts(ab);
         activeBosses.put(le.getUniqueId(), ab);
         return ab;
+    }
+
+    public ActiveBoss spawnFinalBoss(Location loc, DungeonTier tier, Difficulty diff,
+                                     double hpScale, double atkScale, List<Player> party) {
+        World w = loc.getWorld();
+        if (w == null) return null;
+        loc.getChunk().load();
+        w.strikeLightningEffect(loc);
+        w.spawnParticle(Particle.END_ROD, loc.clone().add(0, 3.0, 0), 80, 2.5, 3.8, 2.5, 0.20);
+
+        // 모든 최종 보스 히트박스 = 투사체(활/쇠뇌/삼지창) + 근접 공격 100% 피격 가능한 투명 Husk!
+        // 실제 외형은 커스텀 스킨 Mannequin + 360도 진짜 3D 큐보이드 복셀 모델로 완벽 렌더링!
+        double scale = switch (tier) {
+            case ANCIENT_GROVE, SUNLIT_TOMB -> 2.1;
+            case ABYSSAL_SANCTUM, FROSTPEAK_CITADEL -> 2.25;
+            case SOUL_CATACOMB -> 2.85;
+            case DIVINITY_GATE -> 2.65;
+            case PHANTOM_CITADEL -> 2.30;
+            case ASTRAL_SANCTUARY -> 2.60;
+        };
+
+        LivingEntity le = (LivingEntity) w.spawnEntity(loc, EntityType.HUSK);
+        double maxHp = tier.baseBossHp * diff.hpMult * hpScale;
+        double atk = tier.baseBossAtk * diff.atkMult * atkScale;
+        configureBossEntity(le, tier.bossName, maxHp, atk, scale, true, tier);
+        le.setInvisible(true);
+        le.setSilent(true);
+        le.setCustomNameVisible(false); // 이름표는 Mannequin / 보스바가 깔끔하게 표시!
+        if (tier == DungeonTier.ASTRAL_SANCTUARY) {
+            le.setGravity(false);
+        }
+
+        BarColor barCol = switch (tier.tier) {
+            case 8 -> BarColor.BLUE;
+            case 7 -> BarColor.PURPLE;
+            case 6 -> BarColor.YELLOW;
+            case 5 -> BarColor.WHITE;
+            default -> BarColor.RED;
+        };
+        BossBar hpBar = Bukkit.createBossBar("☠ [" + diff.label + " · T" + tier.tier + "] " + tier.bossName, barCol, BarStyle.SEGMENTED_20);
+        BossBar stagBar = Bukkit.createBossBar("◆ 무력화 게이지 (파쇄자/파괴자 1.6x)", BarColor.YELLOW, BarStyle.SEGMENTED_10);
+        hpBar.setVisible(true);
+        stagBar.setVisible(true);
+        stagBar.setProgress(0.0);
+        for (Player p : party) {
+            hpBar.addPlayer(p);
+            stagBar.addPlayer(p);
+        }
+
+        ActiveBoss ab = new ActiveBoss(le, tier, diff, true, hpBar, stagBar, tier.baseStaggerMax * diff.hpMult * 0.75);
+        attachFinalBossVisualRig(ab, scale);
+        activeBosses.put(le.getUniqueId(), ab);
+        return ab;
+    }
+
+    private void configureBossEntity(LivingEntity le, String name, double maxHp, double atk,
+                                     double scale, boolean finalBoss, DungeonTier tier) {
+        le.customName(Component.text(name, tier.color, TextDecoration.BOLD));
+        le.setCustomNameVisible(!finalBoss);
+        le.setRemoveWhenFarAway(false);
+        le.setPersistent(true);
+
+        setAttr(le, Attribute.MAX_HEALTH, maxHp);
+        le.setHealth(maxHp);
+        setAttr(le, Attribute.ATTACK_DAMAGE, atk);
+        setAttr(le, Attribute.KNOCKBACK_RESISTANCE, finalBoss ? 0.94 : 0.65);
+        setAttr(le, Attribute.SCALE, scale);
+        setAttr(le, Attribute.MOVEMENT_SPEED, finalBoss ? 0.27 : 0.25);
+
+        le.getPersistentDataContainer().set(bossTierKey, PersistentDataType.STRING,
+                (finalBoss ? "FINAL_T" : "MINI_T") + tier.tier);
+        le.addScoreboardTag(finalBoss ? "dungeon_boss" : "dungeon_miniboss");
+
+        EntityEquipment eq = le.getEquipment();
+        if (eq != null) {
+            eq.clear();
+            eq.setHelmetDropChance(0f);
+            eq.setChestplateDropChance(0f);
+            eq.setLeggingsDropChance(0f);
+            eq.setBootsDropChance(0f);
+            eq.setItemInMainHandDropChance(0f);
+            eq.setItemInOffHandDropChance(0f);
+        }
     }
 
     private void attachMidBossRigParts(ActiveBoss ab) {
@@ -163,157 +266,87 @@ public final class BossRigEngine {
         }
     }
 
-    public ActiveBoss spawnFinalBoss(Location loc, DungeonTier tier, Difficulty diff,
-                                     double hpScale, double atkScale, List<Player> party) {
-        World w = loc.getWorld();
-        if (w == null) return null;
-        loc.getChunk().load();
-        w.strikeLightningEffect(loc);
-        w.spawnParticle(Particle.END_ROD, loc.clone().add(0, 3.0, 0), 75, 2.2, 3.5, 2.2, 0.18);
-
-        EntityType baseType = switch (tier) {
-            case ANCIENT_GROVE -> EntityType.IRON_GOLEM;
-            case SUNLIT_TOMB -> EntityType.HUSK;
-            case ABYSSAL_SANCTUM -> EntityType.DROWNED;
-            case FROSTPEAK_CITADEL -> EntityType.STRAY;
-            case SOUL_CATACOMB -> EntityType.WITHER_SKELETON; // T5 스켈레톤 콜로서스
-            case DIVINITY_GATE -> EntityType.PIGLIN_BRUTE;    // T6 약속된 황금 패왕 라단
-            case PHANTOM_CITADEL -> EntityType.EVOKER;        // T7 몽환 여제 아브렐슈드
-            case ASTRAL_SANCTUARY -> EntityType.BREEZE;       // T8 성좌의 창세 천룡 (공중 유영 앵커)
-        };
-
-        double scale = switch (tier) {
-            case ANCIENT_GROVE -> 1.6;
-            case SUNLIT_TOMB, ABYSSAL_SANCTUM -> 1.85;
-            case FROSTPEAK_CITADEL -> 2.1;
-            case SOUL_CATACOMB -> 2.75;      // 4.5m급 초대형 해골 거신!
-            case DIVINITY_GATE -> 2.55;      // 4m급 황금 전신 패왕!
-            case PHANTOM_CITADEL -> 2.15;    // 웅장한 부유 여제!
-            case ASTRAL_SANCTUARY -> 2.3;    // 천공 천룡 히트박스 앵커!
-        };
-
-        LivingEntity le = (LivingEntity) w.spawnEntity(loc, baseType);
-        double maxHp = tier.baseBossHp * diff.hpMult * hpScale;
-        double atk = tier.baseBossAtk * diff.atkMult * atkScale;
-        configureBossEntity(le, tier.bossName, maxHp, atk, scale, true, tier);
-
-        if (tier == DungeonTier.ASTRAL_SANCTUARY) {
-            // 천룡 본체는 투명 처리하고 9마디 다관절 ItemDisplay로 완벽히 렌더링!
-            le.setInvisible(true);
-            le.setGravity(false);
-        }
-
-        BarColor barCol = switch (tier.tier) {
-            case 8 -> BarColor.BLUE;
-            case 7 -> BarColor.PURPLE;
-            case 6 -> BarColor.YELLOW;
-            case 5 -> BarColor.WHITE;
-            default -> BarColor.RED;
-        };
-        BossBar hpBar = Bukkit.createBossBar("☠ [" + diff.label + " · T" + tier.tier + "] " + tier.bossName, barCol, BarStyle.SEGMENTED_20);
-        BossBar stagBar = Bukkit.createBossBar("◆ 무력화 게이지 (파쇄자 1.6x)", BarColor.YELLOW, BarStyle.SEGMENTED_10);
-        stagBar.setProgress(0.0);
-        for (Player p : party) {
-            hpBar.addPlayer(p);
-            stagBar.addPlayer(p);
-        }
-
-        ActiveBoss ab = new ActiveBoss(le, tier, diff, true, hpBar, stagBar, tier.baseStaggerMax * diff.hpMult * 0.75);
-        attachBossRigParts(ab);
-        activeBosses.put(le.getUniqueId(), ab);
-        return ab;
-    }
-
-    private void configureBossEntity(LivingEntity le, String name, double maxHp, double atk,
-                                     double scale, boolean finalBoss, DungeonTier tier) {
-        le.customName(Component.text(name, tier.color, TextDecoration.BOLD));
-        le.setCustomNameVisible(true);
-        le.setRemoveWhenFarAway(false);
-        le.setPersistent(true);
-
-        setAttr(le, Attribute.MAX_HEALTH, maxHp);
-        le.setHealth(maxHp);
-        setAttr(le, Attribute.ATTACK_DAMAGE, atk);
-        setAttr(le, Attribute.KNOCKBACK_RESISTANCE, finalBoss ? 0.92 : 0.65);
-        setAttr(le, Attribute.SCALE, scale);
-        setAttr(le, Attribute.MOVEMENT_SPEED, finalBoss ? 0.28 : 0.26);
-
-        // CustomForge 처형인의 심판 등 보스 즉결 처형 면역 태그 + PDC
-        le.getPersistentDataContainer().set(bossTierKey, PersistentDataType.STRING,
-                (finalBoss ? "FINAL_T" : "MINI_T") + tier.tier);
-        le.addScoreboardTag(finalBoss ? "dungeon_boss" : "dungeon_miniboss");
-
-        EntityEquipment eq = le.getEquipment();
-        if (eq != null) {
-            eq.setHelmetDropChance(0f);
-            eq.setChestplateDropChance(0f);
-            eq.setLeggingsDropChance(0f);
-            eq.setBootsDropChance(0f);
-            eq.setItemInMainHandDropChance(0f);
-            eq.setItemInOffHandDropChance(0f);
-            switch (tier) {
-                case SUNLIT_TOMB -> {
-                    eq.setHelmet(new ItemStack(Material.GOLDEN_HELMET));
-                    eq.setChestplate(new ItemStack(Material.GOLDEN_CHESTPLATE));
-                    eq.setItemInMainHand(new ItemStack(Material.GOLDEN_SWORD));
-                }
-                case ABYSSAL_SANCTUM -> {
-                    eq.setHelmet(new ItemStack(Material.TURTLE_HELMET));
-                    eq.setChestplate(new ItemStack(Material.DIAMOND_CHESTPLATE));
-                    eq.setItemInMainHand(new ItemStack(Material.TRIDENT));
-                }
-                case FROSTPEAK_CITADEL -> {
-                    eq.setHelmet(new ItemStack(Material.DIAMOND_HELMET));
-                    eq.setChestplate(new ItemStack(Material.DIAMOND_CHESTPLATE));
-                    eq.setItemInMainHand(new ItemStack(Material.DIAMOND_AXE));
-                }
-                case DIVINITY_GATE -> {
-                    eq.setHelmet(new ItemStack(Material.GOLDEN_HELMET));
-                    eq.setChestplate(new ItemStack(Material.GOLDEN_CHESTPLATE));
-                    eq.setLeggings(new ItemStack(Material.NETHERITE_LEGGINGS));
-                    eq.setBoots(new ItemStack(Material.GOLDEN_BOOTS));
-                }
-                case PHANTOM_CITADEL -> {
-                    eq.setChestplate(new ItemStack(Material.NETHERITE_CHESTPLATE));
-                    eq.setBoots(new ItemStack(Material.NETHERITE_BOOTS));
-                }
-                default -> {}
-            }
-        }
-    }
-
-    private void attachBossRigParts(ActiveBoss ab) {
+    /**
+     * 8대 최종 보스 커스텀 스킨 Mannequin + 360도 진짜 3D 다중 큐보이드 복셀 모델 장착!
+     */
+    private void attachFinalBossVisualRig(ActiveBoss ab, double scale) {
         World w = ab.entity.getWorld();
         Location base = ab.entity.getLocation();
+
+        if (ab.tier != DungeonTier.ASTRAL_SANCTUARY) {
+            String skinPath = switch (ab.tier) {
+                case ANCIENT_GROVE -> "entity/boss_sylvanus";
+                case SUNLIT_TOMB -> "entity/boss_anubis";
+                case ABYSSAL_SANCTUM -> "entity/boss_leviathan";
+                case FROSTPEAK_CITADEL -> "entity/boss_boreas";
+                case SOUL_CATACOMB -> "entity/boss_colossus";
+                case DIVINITY_GATE -> "entity/boss_radahn";
+                default -> "entity/boss_brelshaza";
+            };
+            ab.puppet = w.spawn(base, Mannequin.class, m -> {
+                m.setImmovable(true);
+                m.setInvulnerable(false); // 화살이 튕기지 않고 보스 본체로 피해 포워딩되도록 허용!
+                m.setSilent(true);
+                m.setCollidable(false);
+                m.setGravity(false);
+                m.customName(Component.text("☠ " + ab.tier.bossName, ab.tier.color, TextDecoration.BOLD));
+                m.setCustomNameVisible(true);
+                m.setDescription(Component.text("T" + ab.tier.tier + " · " + ab.difficulty.label + " 최종 보스", NamedTextColor.GOLD));
+                setAttr(m, Attribute.SCALE, scale);
+                m.setProfile(ResolvableProfile.resolvableProfile()
+                        .skinPatch(p -> p
+                                .body(Key.key("customforge", skinPath))
+                                .model(PlayerTextures.SkinModel.CLASSIC))
+                        .build());
+                m.getPersistentDataContainer().set(bossPuppetKey, PersistentDataType.BYTE, (byte) 1);
+            });
+        }
+
+        // 티어별 360도 진짜 3D 큐보이드 복셀 파츠 장착!
         switch (ab.tier) {
+            case ANCIENT_GROVE -> {
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.OAK_LOG, "boss_3d_radahn_helm", 2.2f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.DIAMOND_AXE, "boss_3d_colossus_sword", 2.6f));
+            }
+            case SUNLIT_TOMB -> {
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_HELMET, "boss_3d_radahn_helm", 2.4f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_SWORD, "boss_3d_brel_staff", 2.8f));
+            }
+            case ABYSSAL_SANCTUM -> {
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.PRISMARINE, "boss_3d_brel_crown", 2.5f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.TRIDENT, "boss_3d_colossus_sword", 3.0f));
+            }
+            case FROSTPEAK_CITADEL -> {
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.BLUE_ICE, "boss_3d_brel_crown", 2.6f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.DIAMOND_SWORD, "boss_3d_colossus_sword", 3.2f));
+            }
             case SOUL_CATACOMB -> {
-                // 사진 2: 스켈레톤 콜로서스 — 0: 거대 영혼대검, 1: 왼손 영혼구체, 2: 흉갑 뼈 블록
-                ab.rigParts.add(spawnModelDisplay(w, base, Material.NETHERITE_SWORD, "boss_colossus_sword", 4.6f));
-                ab.rigParts.add(spawnModelDisplay(w, base, Material.HEART_OF_THE_SEA, "boss_colossus_orb", 3.1f));
-                ab.rigParts.add(spawnBlockDisplay(w, base, Material.BONE_BLOCK, 1.9f, 2.2f, 1.2f));
+                // T5 스켈레톤 콜로서스: 0=가시 뼈 어깨갑주, 1=3D 영혼대검, 2=3D 영혼구체!
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.BONE_BLOCK, "boss_3d_colossus_armor", 2.9f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.NETHERITE_SWORD, "boss_3d_colossus_sword", 3.4f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.HEART_OF_THE_SEA, "boss_3d_colossus_orb", 2.2f));
             }
             case DIVINITY_GATE -> {
-                // 사진 3: 약속된 패왕 라단 — 0: 우측 곡선 대검, 1: 좌측 곡선 대검, 2: 황금 뿔 투구 & 신성 광채
-                ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_SWORD, "boss_radahn_blade", 4.3f));
-                ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_SWORD, "boss_radahn_blade", 4.3f));
-                ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_HELMET, "boss_radahn_crown", 3.6f));
+                // T6 약속된 패왕 라단: 0=3D 황금 쌍뿔 투구, 1=우측 곡선 쌍대검, 2=좌측 곡선 쌍대검!
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_HELMET, "boss_3d_radahn_helm", 2.7f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_SWORD, "boss_3d_radahn_sword", 3.4f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.GOLDEN_SWORD, "boss_3d_radahn_sword", 3.4f));
             }
             case PHANTOM_CITADEL -> {
-                // 사진 1: 몽환 여제 아브렐슈드 — 0: 4갈래 보랏빛 뿔 왕관, 1: 좌측 공전 지팡이, 2: 우측 공전 지팡이
-                ab.rigParts.add(spawnModelDisplay(w, base, Material.AMETHYST_SHARD, "boss_brel_crown", 3.4f));
-                ab.rigParts.add(spawnModelDisplay(w, base, Material.END_ROD, "boss_brel_staff", 3.0f));
-                ab.rigParts.add(spawnModelDisplay(w, base, Material.END_ROD, "boss_brel_staff", 3.0f));
+                // T7 몽환 여제 아브렐슈드: 0=3D 4갈래 보랏빛 뿔 왕관, 1=좌 공전 초승달 지팡이, 2=우 공전 초승달 지팡이!
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.AMETHYST_SHARD, "boss_3d_brel_crown", 2.5f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.END_ROD, "boss_3d_brel_staff", 2.4f));
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.END_ROD, "boss_3d_brel_staff", 2.4f));
             }
             case ASTRAL_SANCTUARY -> {
-                // 사진 4: 성좌의 창세 천룡 — 0: 5.0x 별빛 천룡 두상 + 1~8: 8마디 파동 유영 비늘 몸통!
-                ab.rigParts.add(spawnModelDisplay(w, base, Material.NETHER_STAR, "boss_dragon_head", 5.0f));
-                for (int i = 0; i < 8; i++) {
-                    float sz = 4.2f - i * 0.34f;
-                    ab.rigParts.add(spawnModelDisplay(w, base, Material.LIGHT_BLUE_DYE, "boss_dragon_scale", sz));
-                    ab.dragonTrail.add(base.clone().add(0, 4.0, i * 1.4));
+                // T8 성좌의 창세 천룡: 0=3D 조각 용 두상 + 1~10=10마디 입체 별빛 비늘 몸통!
+                ab.rigParts.add(spawnModelDisplay(w, base, Material.NETHER_STAR, "boss_3d_dragon_head", 4.2f));
+                for (int i = 0; i < 10; i++) {
+                    float sz = 3.5f - i * 0.22f;
+                    ab.rigParts.add(spawnModelDisplay(w, base, Material.LAPIS_BLOCK, "boss_3d_dragon_body", sz));
+                    ab.dragonTrail.add(base.clone().add(0, 4.5, i * 1.5));
                 }
             }
-            default -> {}
         }
     }
 
@@ -337,22 +370,8 @@ public final class BossRigEngine {
         });
     }
 
-    private BlockDisplay spawnBlockDisplay(World w, Location loc, Material mat, float sx, float sy, float sz) {
-        return w.spawn(loc, BlockDisplay.class, d -> {
-            d.setBlock(mat.createBlockData());
-            d.setBrightness(new Display.Brightness(14, 14));
-            d.setTeleportDuration(2);
-            d.setTransformation(new Transformation(
-                    new Vector3f(-sx / 2f, 0, -sz / 2f),
-                    new AxisAngle4f(0, 0, 1, 0),
-                    new Vector3f(sx, sy, sz),
-                    new AxisAngle4f(0, 0, 1, 0)
-            ));
-        });
-    }
-
     // =========================================================================
-    // 2틱(0.1초)마다 보스 3D 리그 동기화 + 레이드 기믹 실행
+    // 2틱(0.1초)마다 보스 마네킹 + 3D 조각 리그 동기화 + 상단 보스바 갱신 + 기믹 실행
     // =========================================================================
     public void tickAllBosses(Map<UUID, List<Player>> bossParties) {
         long now = System.currentTimeMillis();
@@ -365,25 +384,28 @@ public final class BossRigEngine {
                 continue;
             }
             List<Player> party = bossParties.getOrDefault(le.getUniqueId(), List.of());
+
+            // 화면 상단 보스 체력바 & 무력화 바 상시 표시 보장!
+            for (Player p : party) {
+                if (!ab.hpBar.getPlayers().contains(p)) ab.hpBar.addPlayer(p);
+                if (!ab.staggerBar.getPlayers().contains(p)) ab.staggerBar.addPlayer(p);
+            }
             updateBossBars(ab, now);
             syncRigAnimation(ab, party, now);
 
             if (party.isEmpty()) continue;
 
-            // 무력화(그로기) 중이면 이동/패턴 정지
             if (now < ab.groggyUntilMs) {
                 le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 10, 10, false, false, false));
                 if (ab.patternTick % 5 == 0) {
-                    le.getWorld().spawnParticle(Particle.CRIT, le.getLocation().add(0, 3.0, 0), 10, 0.8, 0.5, 0.8, 0.05);
+                    le.getWorld().spawnParticle(Particle.CRIT, le.getLocation().add(0, 3.0, 0), 12, 0.9, 0.5, 0.9, 0.05);
                 }
                 ab.patternTick++;
                 continue;
             }
 
-            // 진행 중 기믹(쉐어/메테오/빙결) 체크
             tickOngoingGimmicks(ab, party, now);
 
-            // 2페이즈 각성 체크 (HP 50% 이하, 최종 보스)
             AttributeInstance maxA = le.getAttribute(Attribute.MAX_HEALTH);
             double maxHp = maxA != null ? maxA.getValue() : 100.0;
             if (ab.finalBoss && !ab.phase2Triggered && le.getHealth() <= maxHp * 0.50) {
@@ -391,9 +413,8 @@ public final class BossRigEngine {
                 triggerPhase2Awakening(ab, party);
             }
 
-            // 주기적 레이드 패턴 실행
             if (now >= ab.nextPatternMs) {
-                long cd = ab.phase2Triggered ? 6_500L : 8_500L;
+                long cd = ab.phase2Triggered ? 6_000L : 8_000L;
                 ab.nextPatternMs = now + cd;
                 executeBossPattern(ab, party, now);
             }
@@ -411,110 +432,137 @@ public final class BossRigEngine {
         World w = base.getWorld();
         if (w == null) return;
         double t = ab.patternTick * 0.16;
-        float yawRad = (float) Math.toRadians(base.getYaw());
+
+        // 가장 가까운 파티원을 바라보도록 Yaw 계산
+        float yaw = base.getYaw();
+        if (!party.isEmpty()) {
+            Player nearest = party.get(0);
+            Vector look = nearest.getLocation().toVector().subtract(base.toVector());
+            if (look.lengthSquared() > 0.1) {
+                yaw = (float) Math.toDegrees(Math.atan2(-look.getX(), look.getZ()));
+            }
+        }
+        Location oriented = base.clone();
+        oriented.setYaw(yaw);
+        oriented.setPitch(0f);
+
+        float yawRad = (float) Math.toRadians(yaw);
         double rightX = -Math.cos(yawRad);
         double rightZ = -Math.sin(yawRad);
         double fwdX = -Math.sin(yawRad);
         double fwdZ = Math.cos(yawRad);
 
-        // 중간보스 고유 3D 파츠 애니메이션!
+        // 중간보스 고유 3D 파츠
         if (!ab.finalBoss) {
             if (!ab.rigParts.isEmpty()) {
                 Display part = ab.rigParts.get(0);
-                if (ab.tier == DungeonTier.PHANTOM_CITADEL) {
-                    part.teleport(base.clone().add(Math.cos(t) * 0.4, 3.6 + Math.sin(t) * 0.25, Math.sin(t) * 0.4));
-                    if (ab.patternTick % 3 == 0) w.spawnParticle(Particle.DRAGON_BREATH, base.clone().add(0, 2.0, 0), 4, 0.8, 0.6, 0.8, 0.01);
-                } else if (ab.tier == DungeonTier.ASTRAL_SANCTUARY) {
-                    part.teleport(base.clone().add(-fwdX * 0.7, 2.4 + Math.sin(t) * 0.25, -fwdZ * 0.7));
-                    if (ab.patternTick % 3 == 0) w.spawnParticle(Particle.END_ROD, base.clone().add(0, 2.2, 0), 4, 0.9, 0.6, 0.9, 0.02);
-                } else {
-                    part.teleport(base.clone().add(rightX * 1.4 + fwdX * 0.5, 2.3 + Math.sin(t) * 0.25, rightZ * 1.4 + fwdZ * 0.5));
-                    if (ab.patternTick % 4 == 0) w.spawnParticle(Particle.FLAME, base.clone().add(0, 1.8, 0), 3, 0.6, 0.5, 0.6, 0.01);
-                }
+                Location pLoc = (ab.tier == DungeonTier.PHANTOM_CITADEL)
+                        ? oriented.clone().add(0, 3.6 + Math.sin(t) * 0.25, 0)
+                        : (ab.tier == DungeonTier.ASTRAL_SANCTUARY
+                        ? oriented.clone().add(-fwdX * 0.7, 2.4 + Math.sin(t) * 0.2, -fwdZ * 0.7)
+                        : oriented.clone().add(rightX * 1.4 + fwdX * 0.5, 2.3 + Math.sin(t) * 0.25, rightZ * 1.4 + fwdZ * 0.5));
+                part.teleport(pLoc);
             }
             return;
+        }
+
+        // 커스텀 스킨 Mannequin 보스 본체 동기화!
+        if (ab.puppet != null && ab.puppet.isValid()) {
+            double hoverY = (ab.tier == DungeonTier.PHANTOM_CITADEL) ? (0.45 + Math.sin(t) * 0.22) : 0.0;
+            ab.puppet.teleport(oriented.clone().add(0, hoverY, 0));
         }
 
         switch (ab.tier) {
             case SOUL_CATACOMB -> {
                 if (ab.rigParts.size() >= 3) {
-                    // 오른손 거대 영혼대검 (주기적 위압 흔들림)
-                    double swing = Math.sin(t) * 0.4;
-                    ab.rigParts.get(0).teleport(base.clone().add(rightX * 2.2 + fwdX * 0.6, 3.2 + swing, rightZ * 2.2 + fwdZ * 0.6));
-                    // 왼손 푸른 영혼구체
-                    Location orbLoc = base.clone().add(-rightX * 2.1 + fwdX * 1.1, 3.4 + Math.cos(t * 1.4) * 0.3, -rightZ * 2.1 + fwdZ * 1.1);
-                    ab.rigParts.get(1).teleport(orbLoc);
-                    if (ab.patternTick % 2 == 0) {
-                        w.spawnParticle(Particle.SOUL_FIRE_FLAME, orbLoc, 4, 0.4, 0.4, 0.4, 0.02);
-                    }
-                    // 뼈 갑주 흉갑
-                    ab.rigParts.get(2).teleport(base.clone().add(0, 1.8, 0));
+                    // 0: 3D 가시 뼈 어깨갑주, 1: 오른손 3D 영혼대검, 2: 왼손 3D 영혼구체
+                    ab.rigParts.get(0).teleport(oriented.clone().add(0, 2.8, 0));
+                    ab.rigParts.get(1).teleport(oriented.clone().add(rightX * 2.1 + fwdX * 0.7, 2.6 + Math.sin(t) * 0.35, rightZ * 2.1 + fwdZ * 0.7));
+                    Location orbLoc = oriented.clone().add(-rightX * 2.1 + fwdX * 0.9, 3.1 + Math.cos(t * 1.4) * 0.25, -rightZ * 2.1 + fwdZ * 0.9);
+                    orbLoc.setYaw((float) ((ab.patternTick * 12) % 360));
+                    ab.rigParts.get(2).teleport(orbLoc);
+                    if (ab.patternTick % 2 == 0) w.spawnParticle(Particle.SOUL_FIRE_FLAME, orbLoc, 5, 0.45, 0.45, 0.45, 0.02);
                 }
             }
             case DIVINITY_GATE -> {
                 if (ab.rigParts.size() >= 3) {
-                    // 양손 거대 곡선 쌍대검 (X자 교차 위압 포즈)
-                    double lift = Math.sin(t * 1.2) * 0.25;
-                    ab.rigParts.get(0).teleport(base.clone().add(rightX * 2.4 + fwdX * 0.7, 2.8 + lift, rightZ * 2.4 + fwdZ * 0.7));
-                    ab.rigParts.get(1).teleport(base.clone().add(-rightX * 2.4 + fwdX * 0.7, 2.8 - lift, -rightZ * 2.4 + fwdZ * 0.7));
-                    // 머리 위 황금 뿔 투구 & 신성 광채
-                    Location crownLoc = base.clone().add(0, 4.9, 0);
-                    ab.rigParts.get(2).teleport(crownLoc);
-                    if (ab.patternTick % 2 == 0) {
-                        w.spawnParticle(Particle.END_ROD, crownLoc, 3, 0.9, 0.5, 0.9, 0.02);
-                    }
+                    // 0: 3D 황금 쌍뿔 투구, 1: 우측 곡선 대검, 2: 좌측 곡선 대검
+                    ab.rigParts.get(0).teleport(oriented.clone().add(0, 4.15, 0));
+                    double swing = Math.sin(t * 1.2) * 0.28;
+                    Location rSword = oriented.clone().add(rightX * 2.2 + fwdX * 0.7, 2.3 + swing, rightZ * 2.2 + fwdZ * 0.7);
+                    Location lSword = oriented.clone().add(-rightX * 2.2 + fwdX * 0.7, 2.3 - swing, -rightZ * 2.2 + fwdZ * 0.7);
+                    lSword.setYaw(yaw + 180f);
+                    ab.rigParts.get(1).teleport(rSword);
+                    ab.rigParts.get(2).teleport(lSword);
+                    if (ab.patternTick % 2 == 0) w.spawnParticle(Particle.END_ROD, oriented.clone().add(0, 4.5, 0), 4, 1.0, 0.5, 1.0, 0.02);
                 }
             }
             case PHANTOM_CITADEL -> {
                 if (ab.rigParts.size() >= 3) {
-                    // 보랏빛 4갈래 뿔 왕관
-                    ab.rigParts.get(0).teleport(base.clone().add(0, 4.3 + Math.sin(t) * 0.15, 0));
-                    // 양옆 공전 초승달 지팡이 2자루
-                    double orb1X = Math.cos(t * 0.8) * 2.6;
-                    double orb1Z = Math.sin(t * 0.8) * 2.6;
-                    Location st1 = base.clone().add(orb1X, 3.0 + Math.sin(t * 1.5) * 0.4, orb1Z);
-                    Location st2 = base.clone().add(-orb1X, 3.0 - Math.sin(t * 1.5) * 0.4, -orb1Z);
-                    ab.rigParts.get(1).teleport(st1);
-                    ab.rigParts.get(2).teleport(st2);
+                    // 0: 3D 4갈래 보랏빛 뿔 왕관 (여제 머리 바로 위!), 1/2: 공전하는 3D 초승달 지팡이 2자루!
+                    double hoverY = 0.45 + Math.sin(t) * 0.22;
+                    ab.rigParts.get(0).teleport(oriented.clone().add(0, 4.25 + hoverY, 0));
+                    double ox = Math.cos(t * 0.85) * 2.6;
+                    double oz = Math.sin(t * 0.85) * 2.6;
+                    Location s1 = oriented.clone().add(ox, 2.7 + hoverY + Math.sin(t * 1.4) * 0.35, oz);
+                    Location s2 = oriented.clone().add(-ox, 2.7 + hoverY - Math.sin(t * 1.4) * 0.35, -oz);
+                    s1.setYaw((float) ((ab.patternTick * 6) % 360));
+                    s2.setYaw((float) ((ab.patternTick * 6 + 180) % 360));
+                    ab.rigParts.get(1).teleport(s1);
+                    ab.rigParts.get(2).teleport(s2);
                     if (ab.patternTick % 2 == 0) {
-                        w.spawnParticle(Particle.DRAGON_BREATH, base.clone().add(0, 2.0, 0), 5, 1.2, 0.9, 1.2, 0.01);
+                        w.spawnParticle(Particle.DRAGON_BREATH, oriented.clone().add(0, 2.0 + hoverY, 0), 6, 1.2, 0.9, 1.2, 0.01);
+                        w.spawnParticle(Particle.PORTAL, s1, 4, 0.3, 0.4, 0.3, 0.05);
+                        w.spawnParticle(Particle.PORTAL, s2, 4, 0.3, 0.4, 0.3, 0.05);
                     }
                 }
             }
             case ASTRAL_SANCTUARY -> {
-                // 사진 4: 하늘을 S자 파동으로 유영하는 9마디 별빛 천룡!
+                // T8 성좌의 창세 천룡: 3D 조각 용 머리 + 10마디 S자 유영 비늘 몸통!
                 if (!ab.rigParts.isEmpty() && !party.isEmpty()) {
                     Player focus = party.get(0);
-                    double orbitAng = t * 0.35;
-                    double orbitR = 11.0;
+                    double orbitAng = t * 0.32;
+                    double orbitR = 11.5;
                     Location targetHead = focus.getLocation().add(
                             Math.cos(orbitAng) * orbitR,
-                            5.2 + Math.sin(t * 0.9) * 1.8,
+                            5.0 + Math.sin(t * 0.85) * 1.6,
                             Math.sin(orbitAng) * orbitR
                     );
                     Vector move = targetHead.toVector().subtract(base.toVector());
-                    if (move.lengthSquared() > 0.25) {
-                        Location next = base.clone().add(move.normalize().multiply(Math.min(1.2, move.length() * 0.25)));
+                    float headYaw = yaw;
+                    if (move.lengthSquared() > 0.2) {
+                        Vector dir = move.clone().normalize();
+                        headYaw = (float) Math.toDegrees(Math.atan2(-dir.getX(), dir.getZ()));
+                        Location next = base.clone().add(dir.multiply(Math.min(1.15, move.length() * 0.22)));
+                        next.setYaw(headYaw);
                         le.teleport(next);
                         base = next;
                     }
-                    ab.rigParts.get(0).teleport(base.clone().add(0, 1.2, 0));
-                    // 몸통 8마디가 머리의 궤적을 S자로 부드럽게 추적!
-                    ab.dragonTrail.add(0, base.clone().add(0, 1.2, 0));
-                    while (ab.dragonTrail.size() > 36) ab.dragonTrail.remove(ab.dragonTrail.size() - 1);
+                    Location headLoc = base.clone().add(0, 1.0, 0);
+                    headLoc.setYaw(headYaw);
+                    ab.rigParts.get(0).teleport(headLoc);
+
+                    ab.dragonTrail.add(0, headLoc.clone());
+                    while (ab.dragonTrail.size() > 44) ab.dragonTrail.remove(ab.dragonTrail.size() - 1);
                     for (int i = 1; i < ab.rigParts.size(); i++) {
                         int idx = Math.min(ab.dragonTrail.size() - 1, i * 3);
                         Location segLoc = ab.dragonTrail.get(idx).clone();
-                        segLoc.add(0, Math.sin(t * 1.4 - i * 0.6) * 0.45, 0);
+                        segLoc.add(0, Math.sin(t * 1.3 - i * 0.55) * 0.45, 0);
                         ab.rigParts.get(i).teleport(segLoc);
                     }
                     if (ab.patternTick % 2 == 0) {
-                        w.spawnParticle(Particle.END_ROD, base.clone().add(0, 1.2, 0), 6, 1.6, 1.2, 1.6, 0.03);
-                        w.spawnParticle(Particle.SOUL_FIRE_FLAME, base.clone().add(0, 0.8, 0), 4, 1.2, 0.8, 1.2, 0.02);
+                        w.spawnParticle(Particle.END_ROD, headLoc, 8, 1.8, 1.2, 1.8, 0.03);
+                        w.spawnParticle(Particle.SOUL_FIRE_FLAME, headLoc, 5, 1.4, 0.8, 1.4, 0.02);
                     }
                 }
             }
-            default -> {}
+            default -> {
+                // T1~T4 커스텀 마네킹 보스 3D 왕관/무기 파츠 동기화!
+                if (ab.rigParts.size() >= 2) {
+                    ab.rigParts.get(0).teleport(oriented.clone().add(0, 3.8, 0));
+                    ab.rigParts.get(1).teleport(oriented.clone().add(rightX * 1.7 + fwdX * 0.6, 2.2 + Math.sin(t) * 0.25, rightZ * 1.7 + fwdZ * 0.6));
+                }
+            }
         }
     }
 
@@ -524,31 +572,26 @@ public final class BossRigEngine {
         Player target = party.get(ThreadLocalRandom.current().nextInt(party.size()));
         int roll = ThreadLocalRandom.current().nextInt(3);
 
-        // 공통 1: 푸른 섬광 카운터 패턴 (2.2초간 파란 빛 → 스킬 적중 시 즉시 무력화 스턴!)
         if (roll == 0 && ab.finalBoss) {
             ab.counterWindowUntilMs = now + 2_200L;
-            w.spawnParticle(Particle.SOUL_FIRE_FLAME, boss.getLocation().add(0, 2.2, 0), 45, 1.4, 1.4, 1.4, 0.12);
+            w.spawnParticle(Particle.SOUL_FIRE_FLAME, boss.getLocation().add(0, 2.4, 0), 50, 1.5, 1.5, 1.5, 0.14);
             for (Player p : party) {
                 p.playSound(p.getLocation(), Sound.BLOCK_BELL_RESONATE, 1.0f, 1.6f);
-                p.sendActionBar(Component.text("⚡ [푸른 섬광! 카운터 스킬로 지금 타격하세요!]", NamedTextColor.AQUA, TextDecoration.BOLD));
+                p.sendActionBar(Component.text("⚡ [푸른 섬광! 카운터 스킬(2·3번)로 지금 타격하세요!]", NamedTextColor.AQUA, TextDecoration.BOLD));
             }
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                if (!boss.isValid() || boss.isDead()) return;
-                if (System.currentTimeMillis() < ab.groggyUntilMs) return; // 카운터 성공으로 취소됨
+                if (!boss.isValid() || boss.isDead() || System.currentTimeMillis() < ab.groggyUntilMs) return;
                 if (ab.counterWindowUntilMs > 0L) {
                     ab.counterWindowUntilMs = 0L;
-                    // 카운터 실패 → 강력한 광역 돌진 충격파
                     dealBossAoe(ab, boss.getLocation(), 9.0, ab.tier.baseBossAtk * ab.difficulty.atkMult * 1.45, party, Particle.EXPLOSION);
                 }
             }, 46L);
             return;
         }
 
-        // 티어별 대표 시그니처 기믹!
         if (roll == 1) {
             switch (ab.tier) {
                 case FROSTPEAK_CITADEL -> {
-                    // T4 눈덩이 동결 구출 기믹!
                     ab.frozenHitsNeeded.put(target.getUniqueId(), 3);
                     target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 140, 10));
                     target.setFreezeTicks(200);
@@ -563,14 +606,12 @@ public final class BossRigEngine {
                     }, 100L);
                 }
                 case ABYSSAL_SANCTUM, DIVINITY_GATE, ASTRAL_SANCTUARY -> {
-                    // T3 / T6 / T8 4인 쉐어(함께 맞기) 황금 결계!
                     ab.shareTargetId = target.getUniqueId();
                     ab.shareExplodeAtMs = now + 3_500L;
                     broadcastParty(party, Component.text("☀ [협동 쉐어!] ", NamedTextColor.GOLD, TextDecoration.BOLD)
                             .append(Component.text(target.getName() + "님 주변 황금 고리 안에 모두 모이세요! (3.5초)", NamedTextColor.YELLOW)));
                 }
                 case SOUL_CATACOMB -> {
-                    // T5 스켈레톤 콜로서스: 거대 영혼대검 종베기 + 푸른 영혼구체 폭발
                     spawnTelegraphRing(target.getLocation(), 5.5, Color.AQUA, 36);
                     broadcastParty(party, Component.text("☠ [영혼대검 내려찍기!] 바닥 푸른 원 밖으로 피하세요!", NamedTextColor.AQUA, TextDecoration.BOLD));
                     Location impact = target.getLocation().clone();
@@ -580,7 +621,6 @@ public final class BossRigEngine {
                     }, 40L);
                 }
                 case PHANTOM_CITADEL -> {
-                    // T7 아브렐슈드: 차원 메테오 + 몽환 장판
                     ab.meteorTarget = target.getLocation().clone();
                     ab.meteorImpactAtMs = now + 3_000L;
                     spawnTelegraphRing(ab.meteorTarget, 6.5, Color.PURPLE, 55);
@@ -588,7 +628,6 @@ public final class BossRigEngine {
                             .append(Component.text("보랏빛 원 밖으로 즉시 이탈하세요! (3초)", NamedTextColor.WHITE)));
                 }
                 default -> {
-                    // T1/T2 적색 경고 장판
                     Location impact = target.getLocation().clone();
                     spawnTelegraphRing(impact, 5.0, Color.RED, 38);
                     broadcastParty(party, Component.text("⚠ [위험 장판!] 붉은 원 밖으로 회피하세요!", NamedTextColor.RED, TextDecoration.BOLD));
@@ -601,9 +640,8 @@ public final class BossRigEngine {
             return;
         }
 
-        // 공통 3: 고티어 시그니처 광역기 (T6 라단 중력 끌어당김 / T8 천룡 은하수 브레스 / 일반 3연 장판)
         if (ab.tier == DungeonTier.DIVINITY_GATE) {
-            broadcastParty(party, Component.text("⚔ [패왕의 중력 파동!] 끌어당김 직후 이동기로 이탈하세요!", NamedTextColor.GOLD, TextDecoration.BOLD));
+            broadcastParty(party, Component.text("⚔ [패왕의 중력 파동!] 끌어당김 직후 2번 이동기로 이탈하세요!", NamedTextColor.GOLD, TextDecoration.BOLD));
             for (Player p : party) {
                 Vector pull = boss.getLocation().toVector().subtract(p.getLocation().toVector());
                 if (pull.lengthSquared() > 0.5) p.setVelocity(pull.normalize().multiply(0.95).setY(0.35));
@@ -615,25 +653,23 @@ public final class BossRigEngine {
                 dealBossAoe(ab, center, 7.5, ab.tier.baseBossAtk * ab.difficulty.atkMult * 1.75, party, Particle.FLAME);
             }, 44L);
         } else {
-            // 다중 경고 장판 (모든 파티원 발밑)
             List<Location> spots = new ArrayList<>();
             for (Player p : party) {
                 Location l = p.getLocation().clone();
                 spots.add(l);
-                spawnTelegraphRing(l, 3.8, Color.RED, 38);
+                spawnTelegraphRing(l, 4.0, Color.RED, 38);
             }
             broadcastParty(party, Component.text("⚠ [연쇄 폭격!] 발밑 경고 원을 회피하세요!", NamedTextColor.RED));
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 if (!boss.isValid() || boss.isDead()) return;
                 for (Location l : spots) {
-                    dealBossAoe(ab, l, 3.8, ab.tier.baseBossAtk * ab.difficulty.atkMult * 1.3, party, Particle.EXPLOSION);
+                    dealBossAoe(ab, l, 4.0, ab.tier.baseBossAtk * ab.difficulty.atkMult * 1.3, party, Particle.EXPLOSION);
                 }
             }, 40L);
         }
     }
 
     private void tickOngoingGimmicks(ActiveBoss ab, List<Player> party, long now) {
-        // 쉐어(함께 맞기) 링 표시 & 폭발
         if (ab.shareTargetId != null) {
             Player anchor = Bukkit.getPlayer(ab.shareTargetId);
             if (anchor == null || !anchor.isOnline()) {
@@ -655,17 +691,15 @@ public final class BossRigEngine {
                         p.playSound(p.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 0.7f, 1.3f);
                     }
                     anchor.getWorld().spawnParticle(Particle.END_ROD, anchor.getLocation().add(0, 1, 0), 40, 2.0, 1.0, 2.0, 0.15);
-                    broadcastParty(party, Component.text("☀ [쉐어 완료] " + count + "명 분담 성공! (인당 피해 " + String.format("%.1f", splitDmg) + ")", NamedTextColor.GOLD));
+                    broadcastParty(party, Component.text("☀ [쉐어 완료] " + count + "명 분담! (인당 피해 " + String.format("%.1f", splitDmg) + ")", NamedTextColor.GOLD));
                 }
             }
         }
-        // 메테오 착탄
         if (ab.meteorTarget != null && now >= ab.meteorImpactAtMs) {
             Location imp = ab.meteorTarget;
             ab.meteorTarget = null;
             dealBossAoe(ab, imp, 6.5, ab.tier.baseBossAtk * ab.difficulty.atkMult * 1.9, party, Particle.DRAGON_BREATH);
         }
-        // 동결 구출 파티클 표시
         for (UUID uid : ab.frozenHitsNeeded.keySet()) {
             Player fp = Bukkit.getPlayer(uid);
             if (fp != null && fp.isOnline()) {
@@ -677,12 +711,12 @@ public final class BossRigEngine {
     private void triggerPhase2Awakening(ActiveBoss ab, List<Player> party) {
         Location loc = ab.entity.getLocation();
         loc.getWorld().strikeLightningEffect(loc);
-        loc.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, loc.clone().add(0, 2.5, 0), 70, 2.5, 2.0, 2.5, 0.25);
+        loc.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, loc.clone().add(0, 2.5, 0), 75, 2.5, 2.0, 2.5, 0.25);
         for (Player p : party) {
             p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 0.9f, 0.85f);
             p.sendMessage(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━", NamedTextColor.DARK_RED));
             p.sendMessage(Component.text("🔥 [2페이즈 각성!] ", NamedTextColor.RED, TextDecoration.BOLD)
-                    .append(Component.text(ab.tier.bossName + "이(가) 진정한 힘을 해방합니다! 패턴 속도 증가!", NamedTextColor.GOLD)));
+                    .append(Component.text(ab.tier.bossName + "이(가) 진정한 힘을 해방합니다! 패턴 가속!", NamedTextColor.GOLD)));
             p.sendMessage(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━", NamedTextColor.DARK_RED));
         }
     }
@@ -697,8 +731,8 @@ public final class BossRigEngine {
                     victim.removePotionEffect(PotionEffectType.SLOWNESS);
                     victim.setFreezeTicks(0);
                     victim.playSound(victim.getLocation(), Sound.BLOCK_GLASS_BREAK, 1.0f, 1.3f);
-                    rescuer.sendMessage(Component.text("❄ " + victim.getName() + "님의 빙결을 완벽히 깨뜨려 구출했습니다!", NamedTextColor.AQUA));
-                    victim.sendMessage(Component.text("❄ " + rescuer.getName() + "님이 당신을 빙결에서 구출했습니다!", NamedTextColor.GREEN));
+                    rescuer.sendMessage(Component.text("❄ " + victim.getName() + "님을 빙결에서 구출했습니다!", NamedTextColor.AQUA));
+                    victim.sendMessage(Component.text("❄ " + rescuer.getName() + "님이 구출해 주었습니다!", NamedTextColor.GREEN));
                 } else {
                     ab.frozenHitsNeeded.put(victim.getUniqueId(), next);
                     victim.playSound(victim.getLocation(), Sound.BLOCK_GLASS_HIT, 0.9f, 1.5f);
@@ -712,28 +746,22 @@ public final class BossRigEngine {
 
     public boolean applyStaggerAndCounter(ActiveBoss ab, Player attacker, double staggerAmt, boolean canCounter, List<Player> party) {
         long now = System.currentTimeMillis();
-        // 카운터 성공 판정!
         if (canCounter && now < ab.counterWindowUntilMs) {
             ab.counterWindowUntilMs = 0L;
             ab.groggyUntilMs = now + 4_000L;
             ab.entity.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, ab.entity.getLocation().add(0, 2.0, 0), 45, 1.2, 1.2, 1.2, 0.2);
-            for (Player p : party) {
-                p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
-            }
+            for (Player p : party) p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
             broadcastParty(party, Component.text("⚡ [카운터 성공!!] ", NamedTextColor.AQUA, TextDecoration.BOLD)
                     .append(Component.text(attacker.getName() + "님이 보스 패턴을 차단했습니다! (4초 스턴 · 피해 +25%)", NamedTextColor.GOLD)));
             return true;
         }
-        // 무력화 게이지 누적
         if (now >= ab.groggyUntilMs) {
             ab.stagger += staggerAmt;
             if (ab.stagger >= ab.staggerMax) {
                 ab.stagger = 0.0;
                 ab.groggyUntilMs = now + 5_000L;
                 ab.entity.getWorld().spawnParticle(Particle.EXPLOSION, ab.entity.getLocation().add(0, 2.0, 0), 3, 1.0, 0.8, 1.0, 0.05);
-                for (Player p : party) {
-                    p.playSound(p.getLocation(), Sound.ENTITY_IRON_GOLEM_DEATH, 0.9f, 0.7f);
-                }
+                for (Player p : party) p.playSound(p.getLocation(), Sound.ENTITY_IRON_GOLEM_DEATH, 0.9f, 0.7f);
                 broadcastParty(party, Component.text("💥 [무력화 성공!!] ", NamedTextColor.GOLD, TextDecoration.BOLD)
                         .append(Component.text("보스가 5초간 무력화 상태에 빠집니다! 극딜 타이밍!", NamedTextColor.YELLOW)));
             }
@@ -767,7 +795,7 @@ public final class BossRigEngine {
     private void drawRing(Location center, double radius, Color color) {
         World w = center.getWorld();
         if (w == null) return;
-        Particle.DustOptions dust = new Particle.DustOptions(color, 1.5f);
+        Particle.DustOptions dust = new Particle.DustOptions(color, 1.6f);
         for (int a = 0; a < 360; a += 15) {
             double rad = Math.toRadians(a);
             w.spawnParticle(Particle.DUST,
@@ -781,8 +809,12 @@ public final class BossRigEngine {
     private void updateBossBars(ActiveBoss ab, long now) {
         AttributeInstance maxA = ab.entity.getAttribute(Attribute.MAX_HEALTH);
         double maxHp = maxA != null ? Math.max(1.0, maxA.getValue()) : 100.0;
-        double hpPct = Math.max(0.0, Math.min(1.0, ab.entity.getHealth() / maxHp));
+        double curHp = Math.max(0.0, ab.entity.getHealth());
+        double hpPct = Math.max(0.0, Math.min(1.0, curHp / maxHp));
+        ab.hpBar.setTitle(String.format("☠ [%s · T%d] %s  (%,.0f / %,.0f HP · %.0f%%)",
+                ab.difficulty.label, ab.tier.tier, ab.tier.bossName, curHp, maxHp, hpPct * 100.0));
         ab.hpBar.setProgress(hpPct);
+
         if (now < ab.groggyUntilMs) {
             ab.staggerBar.setTitle("💥 [무력화 중!] 모든 피해 +25%");
             ab.staggerBar.setColor(BarColor.GREEN);
@@ -803,6 +835,10 @@ public final class BossRigEngine {
         if (ab == null) return;
         ab.hpBar.removeAll();
         ab.staggerBar.removeAll();
+        if (ab.puppet != null && ab.puppet.isValid()) {
+            ab.puppet.remove();
+            ab.puppet = null;
+        }
         for (Display d : ab.rigParts) {
             if (d != null && d.isValid()) d.remove();
         }

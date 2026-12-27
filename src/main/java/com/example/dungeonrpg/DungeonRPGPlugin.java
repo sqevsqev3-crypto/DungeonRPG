@@ -20,6 +20,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -521,6 +522,21 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
             event.setCancelled(true);
             return;
         }
+        // 보스 마네킹 외형(퍼펫)에 화살/근접이 닿으면 실제 보스 본체로 100% 피해 전달! (활 안 맞는 버그 원천 해결!)
+        if (bossRigEngine.isBossPuppet(event.getEntity())) {
+            event.setCancelled(true);
+            BossRigEngine.ActiveBoss mapped = bossRigEngine.findBossByPuppet(event.getEntity());
+            Player shooter = null;
+            if (event.getDamager() instanceof Player p) shooter = p;
+            else if (event.getDamager() instanceof Projectile proj && proj.getShooter() instanceof Player p) {
+                shooter = p;
+                proj.remove();
+            }
+            if (mapped != null && shooter != null && mapped.entity.isValid() && !mapped.entity.isDead()) {
+                mapped.entity.damage(event.getDamage(), shooter);
+            }
+            return;
+        }
         // T4 빙결 아군 타격 구출!
         if (event.getDamager() instanceof Player rescuer && event.getEntity() instanceof Player victim) {
             if (sessionManager.isInDungeon(rescuer)) {
@@ -529,8 +545,16 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
                 return;
             }
         }
-        // 플레이어 평타 피해 기록 + 찰진 평타 연출 + 무력화 누적 (스킬 자체 피해 재귀 차단!)
-        if (event.getDamager() instanceof Player attacker && event.getEntity() instanceof LivingEntity victim) {
+        // 플레이어 평타 및 원거리 투사체(활/쇠뇌/삼지창) 피해 기록 + 무력화 + 데미지 팝업!
+        Player attacker = null;
+        boolean isProjectileHit = false;
+        if (event.getDamager() instanceof Player p) {
+            attacker = p;
+        } else if (event.getDamager() instanceof Projectile proj && proj.getShooter() instanceof Player p) {
+            attacker = p;
+            isProjectileHit = true;
+        }
+        if (attacker != null && event.getEntity() instanceof LivingEntity victim) {
             if (skillEngine.isApplyingSkillDamage(attacker.getUniqueId())) return;
             DungeonSessionManager.DungeonInstance inst = sessionManager.getInstance(attacker.getUniqueId());
             if (inst != null) {
@@ -540,8 +564,11 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
                     int str = getPlayerStat(attacker.getUniqueId(), StatType.STR);
                     dmg *= (1.0 + str * 0.03);
                     if (ps.midBuff == MidBossBuff.ONSLAUGHT) dmg *= 1.22;
-                    // 찰진 평타 3D 검기 아크 + 3타 피니셔 + 홀로그램 데미지 팝업!
-                    dmg = skillEngine.handleJuicyBasicHit(attacker, victim, dmg, ps.rpgClass, inst);
+                    if (!isProjectileHit) {
+                        dmg = skillEngine.handleJuicyBasicHit(attacker, victim, dmg, ps.rpgClass, inst);
+                    } else {
+                        skillEngine.showPopup(victim.getLocation().add(0, 1.5, 0), dmg, dmg >= 28.0);
+                    }
                     BossRigEngine.ActiveBoss ab = bossRigEngine.getBoss(victim.getUniqueId());
                     if (ab != null) {
                         if (bossRigEngine.isGroggy(ab)) dmg *= 1.25;
@@ -617,7 +644,11 @@ public final class DungeonRPGPlugin extends JavaPlugin implements Listener, Comm
 
     @EventHandler
     public void onNpcDamage(EntityDamageEvent e) {
-        if (uiManager.isGuideNpc(e.getEntity())) e.setCancelled(true);
+        if (uiManager.isGuideNpc(e.getEntity())) {
+            e.setCancelled(true);
+        } else if (bossRigEngine.isBossPuppet(e.getEntity()) && !(e instanceof EntityDamageByEntityEvent)) {
+            e.setCancelled(true);
+        }
     }
 
     @EventHandler

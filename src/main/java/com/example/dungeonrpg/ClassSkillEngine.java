@@ -545,6 +545,10 @@ public final class ClassSkillEngine {
         }
     }
 
+    public void showPopup(Location loc, double dmg, boolean crit) {
+        spawnDamagePopup(loc, dmg, crit);
+    }
+
     private void spawnDamagePopup(Location loc, double dmg, boolean crit) {
         World w = loc.getWorld();
         if (w == null) return;

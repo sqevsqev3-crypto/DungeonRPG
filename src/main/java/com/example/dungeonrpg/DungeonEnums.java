@@ -22,49 +22,49 @@ public final class DungeonEnums {
                 1, "ancient_grove", "고대 숲의 성역", "태고의 수호자 · 실바누스",
                 "이끼 낀 거목 회랑과 고대 세계수의 심장부",
                 Material.OAK_SAPLING, NamedTextColor.GREEN,
-                180, 24, 4, 420.0, 7.5, 100.0, 4_500L, 18000L
+                180, 24, 4, 950.0, 7.5, 110.0, 4_500L, 18000L
         ),
         SUNLIT_TOMB(
                 2, "sunlit_tomb", "태양 사막의 피라미드", "황금 파라오 · 아누비스",
                 "사암 오벨리스크와 모래 폭풍이 휘몰아치는 황금 석실",
                 Material.SANDSTONE, NamedTextColor.YELLOW,
-                185, 26, 5, 620.0, 9.0, 125.0, 7_000L, 6000L
+                185, 26, 5, 1400.0, 9.0, 140.0, 7_000L, 6000L
         ),
         ABYSSAL_SANCTUM(
                 3, "abyssal_sanctum", "심해의 프리즈머린 신전", "심해의 군주 · 레비아탄 아바타",
                 "바다 랜턴이 일렁이는 수중 대성당과 소용돌이 제단",
                 Material.PRISMARINE_CRYSTALS, NamedTextColor.AQUA,
-                190, 28, 6, 860.0, 10.5, 150.0, 10_000L, 14000L
+                190, 28, 6, 1950.0, 10.5, 170.0, 10_000L, 14000L
         ),
         FROSTPEAK_CITADEL(
                 4, "frostpeak_citadel", "만년설의 빙결 요새", "빙결 군주 · 보레아스",
                 "빙하 다리를 건너 도달하는 얼어붙은 설산 성채",
                 Material.PACKED_ICE, NamedTextColor.WHITE,
-                195, 30, 7, 1150.0, 12.0, 175.0, 14_000L, 13500L
+                195, 30, 7, 2600.0, 12.0, 200.0, 14_000L, 13500L
         ),
         SOUL_CATACOMB(
                 5, "soul_catacomb", "영혼의 지하 대성당", "영혼의 해골 거신 · 스켈레톤 콜로서스",
                 "푸른 영혼 랜턴과 높이 38칸 고딕 아치가 솟은 지하 성당",
                 Material.SOUL_LANTERN, NamedTextColor.DARK_AQUA,
-                200, 38, 8, 1650.0, 14.5, 220.0, 20_000L, 18000L
+                200, 38, 8, 3600.0, 14.5, 250.0, 20_000L, 18000L
         ),
         DIVINITY_GATE(
                 6, "divinity_gate", "신성의 황금 지옥문", "약속된 황금 패왕 · 라단",
                 "용암 협곡 너머 하늘로 갈라진 거대 석문과 황금 빛기둥의 대전장",
                 Material.GILDED_BLACKSTONE, NamedTextColor.GOLD,
-                210, 46, 9, 2300.0, 17.5, 260.0, 28_000L, 23200L
+                210, 46, 9, 5000.0, 17.5, 300.0, 28_000L, 23200L
         ),
         PHANTOM_CITADEL(
                 7, "phantom_citadel", "몽환의 심연 성채", "몽환의 심연 여제 · 아브렐슈드",
                 "보랏빛 허공 위에 부서진 흑요석 기둥과 차원 아치가 떠 있는 성채",
                 Material.AMETHYST_CLUSTER, NamedTextColor.LIGHT_PURPLE,
-                215, 48, 10, 3200.0, 20.5, 310.0, 38_000L, 18000L
+                215, 48, 10, 6800.0, 20.5, 360.0, 38_000L, 18000L
         ),
         ASTRAL_SANCTUARY(
                 8, "astral_sanctuary", "성좌의 천공 대성전", "성좌의 창세 천룡 · 아스트랄 드래곤",
                 "끝없는 별하늘 위 백수정 제단과 3중 성좌 고리가 회전하는 신화 전당",
                 Material.NETHER_STAR, NamedTextColor.BLUE,
-                220, 54, 10, 4500.0, 24.0, 380.0, 52_000L, 18000L
+                220, 54, 10, 9200.0, 24.0, 440.0, 52_000L, 18000L
         );
 
         public final int tier;

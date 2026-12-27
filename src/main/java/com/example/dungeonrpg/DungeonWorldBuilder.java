@@ -284,6 +284,43 @@ public final class DungeonWorldBuilder {
     private void buildStandardFinalSanctuary(World w, int cx, int cy, int cz, int r, DungeonTier tier, Palette pal) {
         int h = tier.ceilingHeight;
         buildRitualCircularArena(w, cx, cy, cz, r, h, pal, false);
+        // 시안 Bottom-Right 반영: 백수정 원형 열주 신전 기둥 24개 + 상단 링 + 부유 수정 오벨리스크 4기!
+        for (int i = 0; i < 24; i++) {
+            double ang = i * Math.PI * 2.0 / 24.0;
+            int rx = cx + (int) Math.round(Math.cos(ang) * (r - 1));
+            int rz = cz + (int) Math.round(Math.sin(ang) * (r - 1));
+            if (Math.abs(rx - cx) <= 6 && rz < cz) continue; // 남쪽 입구 개방
+            for (int y = 0; y <= 11; y++) {
+                set(w, rx, cy + y, rz, (y == 0 || y == 11) ? Material.QUARTZ_BLOCK : Material.QUARTZ_PILLAR);
+            }
+            if (i % 6 == 0) {
+                // 뾰족 첨탑
+                for (int y = 12; y <= 19; y++) {
+                    set(w, rx, cy + y, rz, y >= 17 ? Material.SEA_LANTERN : Material.QUARTZ_BLOCK);
+                }
+            }
+        }
+        for (int a = 0; a < 360; a += 3) {
+            double rad = Math.toRadians(a);
+            int rx = cx + (int) Math.round(Math.cos(rad) * (r - 1));
+            int rz = cz + (int) Math.round(Math.sin(rad) * (r - 1));
+            if (Math.abs(rx - cx) <= 6 && rz < cz) continue;
+            set(w, rx, cy + 11, rz, Material.QUARTZ_BLOCK);
+        }
+        // 외곽 공중 부유 수정 오벨리스크 4기!
+        for (int i = 0; i < 4; i++) {
+            double ang = i * Math.PI / 2.0 + Math.PI / 4.0;
+            int ox = cx + (int) Math.round(Math.cos(ang) * (r + 8));
+            int oz = cz + (int) Math.round(Math.sin(ang) * (r + 8));
+            for (int y = 8; y <= 24; y++) {
+                int w2 = (y >= 12 && y <= 20) ? 1 : 0;
+                for (int dx = -w2; dx <= w2; dx++) {
+                    for (int dz = -w2; dz <= w2; dz++) {
+                        set(w, ox + dx, cy + y, oz + dz, (dx == 0 && dz == 0) ? Material.SEA_LANTERN : Material.LIGHT_BLUE_STAINED_GLASS);
+                    }
+                }
+            }
+        }
         for (int i = 0; i < 8; i++) {
             double ang = i * Math.PI / 4.0;
             int px = cx + (int) Math.round(Math.cos(ang) * (r - 5));
@@ -353,6 +390,27 @@ public final class DungeonWorldBuilder {
             set(w, lx, cy + 28, lz, Material.IRON_BARS);
             if (a % 36 == 0) set(w, lx, cy + 27, lz, Material.SOUL_LANTERN);
         }
+        // 시안 Top-Left 반영: 2층 고딕 아치 발코니 + 중앙 뼈 갈비 아치 제단 + 다단 샹들리에!
+        for (int a = 0; a < 360; a += 6) {
+            double rad = Math.toRadians(a);
+            int bx = cx + (int) Math.round(Math.cos(rad) * (r - 4));
+            int bz = cz + (int) Math.round(Math.sin(rad) * (r - 4));
+            set(w, bx, cy + 12, bz, Material.DEEPSLATE_TILES);
+            set(w, bx, cy + 13, bz, Material.IRON_BARS);
+            if (a % 24 == 0) set(w, bx, cy + 14, bz, Material.SOUL_LANTERN);
+        }
+        // 중앙 뼈 갈비 아치 제단 (6개의 거대 곡선 뼈 아치!)
+        for (int i = 0; i < 6; i++) {
+            double ang = i * Math.PI / 3.0;
+            for (int step = 0; step <= 8; step++) {
+                double t = step / 8.0;
+                double radLen = 7.0 - t * 3.5;
+                int rx = cx + (int) Math.round(Math.cos(ang) * radLen);
+                int rz = cz + (int) Math.round(Math.sin(ang) * radLen);
+                int ry = cy + (int) Math.round(Math.sin(t * Math.PI * 0.65) * 9.0);
+                set(w, rx, ry, rz, Material.BONE_BLOCK);
+            }
+        }
         for (int dx = -6; dx <= 6; dx += 4) {
             set(w, cx + dx, cy, cz + r - 6, Material.SOUL_SOIL);
             set(w, cx + dx, cy + 1, cz + r - 6, Material.SOUL_FIRE);
@@ -398,6 +456,17 @@ public final class DungeonWorldBuilder {
                 set(w, cx + 2, cy + y, gateZ, Material.END_ROD);
             }
         }
+        // 시안 Top-Right 반영: 외곽 화산 절벽 & 용암 폭포 6줄기 + 부서진 흑금 기둥!
+        for (int i = 0; i < 6; i++) {
+            double ang = i * Math.PI / 3.0 + 0.5;
+            int fx = cx + (int) Math.round(Math.cos(ang) * (r + 6));
+            int fz = cz + (int) Math.round(Math.sin(ang) * (r + 6));
+            for (int y = -2; y <= 26; y++) {
+                set(w, fx, cy + y, fz, Material.ORANGE_STAINED_GLASS);
+                set(w, fx + 1, cy + y, fz, Material.MAGMA_BLOCK);
+                set(w, fx - 1, cy + y, fz, Material.BLACKSTONE);
+            }
+        }
         int[][] beams = {{-18, 12}, {18, 12}, {-24, -4}, {24, -4}, {-14, -18}, {14, -18}};
         for (int[] b : beams) {
             for (int y = 4; y <= 44; y++) {
@@ -429,6 +498,30 @@ public final class DungeonWorldBuilder {
                         }
                     }
                 }
+            }
+        }
+        // 시안 Bottom-Left 반영: 바닥 보랏빛 5각/별 마법진 + 좌우 초거대 원형 자수정 고리 포탈 2개!
+        for (int i = 0; i < 5; i++) {
+            double a1 = i * Math.PI * 2.0 / 5.0;
+            double a2 = ((i + 2) % 5) * Math.PI * 2.0 / 5.0;
+            int x1 = (int) Math.round(Math.cos(a1) * 20), z1 = (int) Math.round(Math.sin(a1) * 20);
+            int x2 = (int) Math.round(Math.cos(a2) * 20), z2 = (int) Math.round(Math.sin(a2) * 20);
+            for (int s = 0; s <= 40; s++) {
+                double t = s / 40.0;
+                int mx = cx + (int) Math.round(x1 + (x2 - x1) * t);
+                int mz = cz + (int) Math.round(z1 + (z2 - z1) * t);
+                set(w, mx, cy - 1, mz, s % 4 == 0 ? Material.SEA_LANTERN : Material.AMETHYST_BLOCK);
+            }
+        }
+        for (int side : new int[]{-1, 1}) {
+            int ringCx = cx + side * 26;
+            int ringCz = cz + 16;
+            for (int deg = 0; deg < 360; deg += 5) {
+                double rad = Math.toRadians(deg);
+                int rx = ringCx + (int) Math.round(Math.cos(rad) * 14);
+                int ry = cy + 16 + (int) Math.round(Math.sin(rad) * 14);
+                set(w, rx, ry, ringCz, deg % 15 == 0 ? Material.AMETHYST_BLOCK : Material.OBSIDIAN);
+                set(w, rx, ry, ringCz + 1, deg % 20 == 0 ? Material.PURPLE_STAINED_GLASS : Material.CRYING_OBSIDIAN);
             }
         }
         // 북쪽 하늘 거대 보랏빛 2중 초승달 차원 아치
@@ -473,6 +566,43 @@ public final class DungeonWorldBuilder {
                 Material m = (deg % 24 == 0) ? Material.SEA_LANTERN
                         : (deg % 12 == 0 ? Material.LIGHT_BLUE_STAINED_GLASS : Material.QUARTZ_BLOCK);
                 set(w, bx, by, bz, m);
+            }
+        }
+        // 시안 Bottom-Right 반영: 백수정 원형 열주 신전 기둥 24개 + 상단 링 + 부유 수정 오벨리스크 4기!
+        for (int i = 0; i < 24; i++) {
+            double ang = i * Math.PI * 2.0 / 24.0;
+            int rx = cx + (int) Math.round(Math.cos(ang) * (r - 1));
+            int rz = cz + (int) Math.round(Math.sin(ang) * (r - 1));
+            if (Math.abs(rx - cx) <= 6 && rz < cz) continue; // 남쪽 입구 개방
+            for (int y = 0; y <= 11; y++) {
+                set(w, rx, cy + y, rz, (y == 0 || y == 11) ? Material.QUARTZ_BLOCK : Material.QUARTZ_PILLAR);
+            }
+            if (i % 6 == 0) {
+                // 뾰족 첨탑
+                for (int y = 12; y <= 19; y++) {
+                    set(w, rx, cy + y, rz, y >= 17 ? Material.SEA_LANTERN : Material.QUARTZ_BLOCK);
+                }
+            }
+        }
+        for (int a = 0; a < 360; a += 3) {
+            double rad = Math.toRadians(a);
+            int rx = cx + (int) Math.round(Math.cos(rad) * (r - 1));
+            int rz = cz + (int) Math.round(Math.sin(rad) * (r - 1));
+            if (Math.abs(rx - cx) <= 6 && rz < cz) continue;
+            set(w, rx, cy + 11, rz, Material.QUARTZ_BLOCK);
+        }
+        // 외곽 공중 부유 수정 오벨리스크 4기!
+        for (int i = 0; i < 4; i++) {
+            double ang = i * Math.PI / 2.0 + Math.PI / 4.0;
+            int ox = cx + (int) Math.round(Math.cos(ang) * (r + 8));
+            int oz = cz + (int) Math.round(Math.sin(ang) * (r + 8));
+            for (int y = 8; y <= 24; y++) {
+                int w2 = (y >= 12 && y <= 20) ? 1 : 0;
+                for (int dx = -w2; dx <= w2; dx++) {
+                    for (int dz = -w2; dz <= w2; dz++) {
+                        set(w, ox + dx, cy + y, oz + dz, (dx == 0 && dz == 0) ? Material.SEA_LANTERN : Material.LIGHT_BLUE_STAINED_GLASS);
+                    }
+                }
             }
         }
         for (int i = 0; i < 8; i++) {
